@@ -352,15 +352,36 @@ class CustomScrollbar {
             targetOffset = Math.max(0, Math.min(targetOffset, maxOffset));
             
             const newPos = (targetOffset / maxOffset) * (total - client);
-            if (this.isMain) {
-                this.axis === 'y'
-                    ? window.scrollTo({ top: newPos, behavior: 'smooth' })
-                    : window.scrollTo({ left: newPos, behavior: 'smooth' });
-            } else {
-                this.axis === 'y'
-                    ? this.target.scrollTo({ top: newPos, behavior: 'smooth' })
-                    : this.target.scrollTo({ left: newPos, behavior: 'smooth' });
-            }
+            
+            const startPos = this._info().pos;
+            const distance = newPos - startPos;
+            const duration = 800; // ms
+            let startTime = null;
+
+            const animateScroll = (currentTime) => {
+                if (!startTime) startTime = currentTime;
+                const timeElapsed = currentTime - startTime;
+                const progress = Math.min(timeElapsed / duration, 1);
+                
+                // Ease-in-out cubic for maximum buttery smoothness
+                const ease = progress < 0.5 
+                    ? 4 * progress * progress * progress 
+                    : 1 - Math.pow(-2 * progress + 2, 3) / 2;
+                    
+                const currentPos = startPos + (distance * ease);
+
+                if (this.isMain) {
+                    this.axis === 'y' ? window.scrollTo(0, currentPos) : window.scrollTo(currentPos, 0);
+                } else {
+                    this.axis === 'y' ? (this.target.scrollTop = currentPos) : (this.target.scrollLeft = currentPos);
+                }
+
+                if (timeElapsed < duration) {
+                    requestAnimationFrame(animateScroll);
+                }
+            };
+
+            requestAnimationFrame(animateScroll);
         });
 
         // Hover
