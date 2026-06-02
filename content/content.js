@@ -147,7 +147,7 @@ class CustomScrollbar {
             Object.assign(this.track.style, {
                 width: `${width}px`, background: trackBg,
                 overflow: 'hidden', cursor: 'pointer',
-                pointerEvents: 'none'
+                pointerEvents: 'auto'
             });
             forceStyle(this.track, 'border-radius', `${radius}px`);
 
@@ -182,7 +182,7 @@ class CustomScrollbar {
             Object.assign(this.track.style, {
                 height: `${width}px`, background: trackBg,
                 overflow: 'hidden', cursor: 'pointer',
-                pointerEvents: 'none'
+                pointerEvents: 'auto'
             });
             forceStyle(this.track, 'border-radius', `${radius}px`);
 
@@ -339,10 +339,19 @@ class CustomScrollbar {
             const rect = this.track.getBoundingClientRect();
             const { total, client } = this._info();
             const trackSize = this._trackSize();
-            const ratio = this.axis === 'y'
-                ? (e.clientY - rect.top) / trackSize
-                : (e.clientX - rect.left) / trackSize;
-            const newPos = ratio * (total - client);
+            
+            const thumbSize = Math.max(this.settings.thumbMinSize || 40, (client / total) * trackSize);
+            const maxOffset = trackSize - thumbSize;
+            if (maxOffset <= 0) return;
+
+            const clickPos = this.axis === 'y'
+                ? (e.clientY - rect.top)
+                : (e.clientX - rect.left);
+            
+            let targetOffset = clickPos - (thumbSize / 2);
+            targetOffset = Math.max(0, Math.min(targetOffset, maxOffset));
+            
+            const newPos = (targetOffset / maxOffset) * (total - client);
             if (this.isMain) {
                 this.axis === 'y'
                     ? window.scrollTo({ top: newPos, behavior: 'smooth' })
