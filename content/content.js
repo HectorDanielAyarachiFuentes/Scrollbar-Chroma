@@ -156,8 +156,9 @@ class CustomScrollbar {
                 width: '100%', position: 'absolute', left: '0',
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
                 cursor: 'grab', userSelect: 'none',
-                transition: 'filter 0.2s, border-radius 0.2s',
-                overflow: 'hidden', pointerEvents: 'auto'
+                transition: 'transform 0.15s ease-out, filter 0.2s, border-radius 0.2s',
+                overflow: 'hidden', pointerEvents: 'auto',
+                willChange: 'transform'
             });
             forceStyle(this.thumb, 'border-radius', `${radius}px`);
 
@@ -191,8 +192,9 @@ class CustomScrollbar {
                 height: '100%', position: 'absolute', top: '0',
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
                 cursor: 'grab', userSelect: 'none',
-                transition: 'filter 0.2s, border-radius 0.2s',
-                overflow: 'hidden', pointerEvents: 'auto'
+                transition: 'transform 0.15s ease-out, filter 0.2s, border-radius 0.2s',
+                overflow: 'hidden', pointerEvents: 'auto',
+                willChange: 'transform'
             });
             forceStyle(this.thumb, 'border-radius', `${radius}px`);
 
@@ -243,52 +245,76 @@ class CustomScrollbar {
         const { pos, total, client } = this._info();
         const trackSize = this._trackSize();
 
-        if (total <= client) { this.track.style.display = 'none'; return; }
-        this.track.style.display = 'block';
+        if (total <= client) { 
+            if (this.track.style.display !== 'none') this.track.style.display = 'none'; 
+            return; 
+        }
+        if (this.track.style.display !== 'block') this.track.style.display = 'block';
 
         const minThumb = this.settings.thumbMinSize || 40;
         const thumbSize = Math.max(minThumb, (client / total) * trackSize);
         const maxOffset = trackSize - thumbSize;
         const offset    = (pos / (total - client)) * maxOffset;
 
+        // Solo actualizar el tamaño si realmente cambió (Ahorra MUCHÍSIMA CPU/Layout)
+        if (this._lastThumbSize !== thumbSize) {
+            this._lastThumbSize = thumbSize;
+            if (this.axis === 'y') {
+                this.track.style.height = `${trackSize}px`;
+                this.thumb.style.height = `${thumbSize}px`;
+
+                const text = this.label.textContent;
+                if (text && this.label.style.display !== 'none') {
+                    const fittingSize = thumbSize / (text.length * 1.25);
+                    const fontSize = Math.min(12, Math.max(5, fittingSize));
+                    this.label.style.fontSize = `${fontSize.toFixed(1)}px`;
+                    this.label.style.visibility = (fittingSize < 5) ? 'hidden' : 'visible';
+                }
+            } else {
+                this.track.style.width = `${trackSize}px`;
+                this.thumb.style.width = `${thumbSize}px`;
+
+                const text = this.label.textContent;
+                if (text && this.label.style.display !== 'none') {
+                    const fittingFontSize = thumbSize / (text.length * 0.65);
+                    const fontSize = Math.min(11, Math.max(6, fittingFontSize));
+                    this.label.style.fontSize = `${fontSize.toFixed(1)}px`;
+                    this.label.style.visibility = (fittingFontSize < 6) ? 'hidden' : 'visible';
+                }
+            }
+        }
+
+        // Hardware Acceleration (GPU): Mover la barra usando transform en lugar de top/left
         if (this.axis === 'y') {
-            this.track.style.height = `${trackSize}px`;
-            this.thumb.style.height = `${thumbSize}px`;
-            this.thumb.style.top    = `${offset}px`;
-
-            // Adjust font size based on thumb height so text always fits
-            const text = this.label.textContent;
-            if (text && this.label.style.display !== 'none') {
-                // Each char in vertical writing-mode takes ~fontSize * 1.2px in height
-                const maxFontSize = 12;
-                const minFontSize = 5;
-                const fittingSize = thumbSize / (text.length * 1.25);
-                const fontSize = Math.min(maxFontSize, Math.max(minFontSize, fittingSize));
-                this.label.style.fontSize = `${fontSize.toFixed(1)}px`;
-                this.label.style.visibility = (fittingSize < minFontSize) ? 'hidden' : 'visible';
-            }
+            this.thumb.style.transform = `translateY(${offset}px)`;
         } else {
-            this.track.style.width = `${trackSize}px`;
-            this.thumb.style.width = `${thumbSize}px`;
-            this.thumb.style.left  = `${offset}px`;
-
-            // Scale text to fit inside the thumb width
-            const text = this.label.textContent;
-            if (text && this.label.style.display !== 'none') {
-                const minFontSize = 6;
-                const maxFontSize = 11;
-                const fittingFontSize = thumbSize / (text.length * 0.65);
-                const fontSize = Math.min(maxFontSize, Math.max(minFontSize, fittingFontSize));
-                this.label.style.fontSize = `${fontSize.toFixed(1)}px`;
-                this.label.style.visibility = fittingFontSize < minFontSize ? 'hidden' : 'visible';
-            }
+            this.thumb.style.transform = `translateX(${offset}px)`;
         }
     }
 
     // ── Events ──
     _bindEvents() {
-        this._onScroll = () => this._update();
-        this._onResize = () => this._update();
+        let scrollTicking = false;
+        this._onScroll = () => {
+            if (!scrollTicking) {
+                window.requestAnimationFrame(() => {
+                    this._update();
+                    scrollTicking = false;
+                });
+                scrollTicking = true;
+            }
+        };
+
+        let resizeTicking = false;
+        this._onResize = () => {
+            if (!resizeTicking) {
+                window.requestAnimationFrame(() => {
+                    this._update();
+                    resizeTicking = false;
+                });
+                resizeTicking = true;
+            }
+        };
 
         if (this.isMain) {
             window.addEventListener('scroll', this._onScroll, { passive: true });
@@ -306,6 +332,7 @@ class CustomScrollbar {
             this.dragStartScroll = this._info().pos;
             this.thumb.style.cursor = 'grabbing';
             this.thumb.style.filter = 'brightness(0.85)';
+            this.thumb.style.transition = 'filter 0.2s, border-radius 0.2s'; // Remove transform transition while dragging
         });
 
         this._onMove = (e) => {
@@ -327,6 +354,7 @@ class CustomScrollbar {
                 this.dragging = false;
                 this.thumb.style.cursor = 'grab';
                 this.thumb.style.filter = '';
+                this.thumb.style.transition = 'transform 0.15s ease-out, filter 0.2s, border-radius 0.2s';
             }
         };
 
