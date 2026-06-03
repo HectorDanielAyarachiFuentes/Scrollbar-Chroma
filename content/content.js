@@ -355,7 +355,7 @@ class CustomScrollbar {
             
             const startPos = this._info().pos;
             const distance = newPos - startPos;
-            const duration = 800; // ms
+            const duration = 700; // ms
             let startTime = null;
 
             const animateScroll = (currentTime) => {
@@ -363,10 +363,8 @@ class CustomScrollbar {
                 const timeElapsed = currentTime - startTime;
                 const progress = Math.min(timeElapsed / duration, 1);
                 
-                // Ease-in-out cubic for maximum buttery smoothness
-                const ease = progress < 0.5 
-                    ? 4 * progress * progress * progress 
-                    : 1 - Math.pow(-2 * progress + 2, 3) / 2;
+                // Ease-out expo: Arranca de inmediato (sin lag) y frena muy suavemente
+                const ease = progress === 1 ? 1 : 1 - Math.pow(2, -10 * progress);
                     
                 const currentPos = startPos + (distance * ease);
 
@@ -514,22 +512,38 @@ function disable() {
     internalScrollbars.clear();
 }
 
-// ── MutationObserver ─────────────────────────────────────────
+// ── Observers ────────────────────────────────────────────────
 let scanTimeout = null;
-function debouncedScanInternals(settings) {
+function debouncedScan(settings) {
     if (scanTimeout) clearTimeout(scanTimeout);
     scanTimeout = setTimeout(() => {
-        scanInternals(settings);
-    }, 200);
+        if (settings.enableInternalScrollbars) scanInternals(settings);
+    }, 500); // 500ms for heavy DOM scanning
 }
 
-// ── MutationObserver ─────────────────────────────────────────
+let updateRequested = false;
+function requestSmoothUpdate(settings) {
+    if (!updateRequested) {
+        updateRequested = true;
+        requestAnimationFrame(() => {
+            updateRequested = false;
+            if (mainScrollbar) mainScrollbar._update();
+            if (settings.enableInternalScrollbars) {
+                for (const [, instances] of internalScrollbars) {
+                    for (const sb of instances) sb._update();
+                }
+            }
+        });
+    }
+}
+
 const observer = new MutationObserver(() => {
-    if (currentSettings && currentSettings.extensionEnabled && currentSettings.enableInternalScrollbars) {
-        debouncedScanInternals(currentSettings);
+    if (currentSettings && currentSettings.extensionEnabled) {
+        debouncedScan(currentSettings);
+        requestSmoothUpdate(currentSettings);
     }
 });
-observer.observe(document.documentElement, { childList: true, subtree: true });
+observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
 
 // ── Apply settings ───────────────────────────────────────────
 function applySettings(settings) {
