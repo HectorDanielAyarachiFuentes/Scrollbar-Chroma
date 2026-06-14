@@ -376,7 +376,8 @@ document.addEventListener('DOMContentLoaded', () => {
         { id: 'triangles', name: 'Geometría', icon: '📐', desc: 'Triángulos' },
         { id: 'confetti', name: 'Confeti', icon: '🎉', desc: 'Fiesta' },
         { id: 'dna', name: 'ADN', icon: '🧬', desc: 'Doble hélice' },
-        { id: 'radar', name: 'Radar', icon: '📡', desc: 'Barrido circular' }
+        { id: 'radar', name: 'Radar', icon: '📡', desc: 'Barrido circular' },
+        { id: 'viborita', name: 'Viborita', icon: '🐍', desc: 'Serpiente clásica' }
     ];
 
     const effectsGrid = document.getElementById('effects-grid');
