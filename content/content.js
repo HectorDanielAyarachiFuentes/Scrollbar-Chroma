@@ -98,8 +98,15 @@ class CustomScrollbar {
         this.dragging = false;
         this.dragStart = 0;
         this.dragStartScroll = 0;
+        
+        // Cache for massive performance
+        this.cachedTotal = 0;
+        this.cachedClient = 0;
+        this.cachedTrackSize = 0;
+        this.ro = null;
 
         this._createDOM();
+        this._updateCache(); // Initial cache
         this._bindEvents();
         this.refresh(settings);
     }
@@ -225,31 +232,51 @@ class CustomScrollbar {
         this.label.textContent = text;
     }
 
-    // ── Scroll info ──
+    // ── Layout Caching (No DOM Thrashing) ──
+    _updateCache() {
+        const body = document.body;
+        if (this.axis === 'y') {
+            if (this.isMain) {
+                this.cachedTotal = Math.max(document.documentElement.scrollHeight, body ? body.scrollHeight : 0);
+                this.cachedClient = window.innerHeight;
+                this.cachedTrackSize = window.innerHeight;
+            } else {
+                this.cachedTotal = this.target.scrollHeight;
+                this.cachedClient = this.target.clientHeight;
+                this.cachedTrackSize = this.target.getBoundingClientRect().height;
+            }
+        } else {
+            if (this.isMain) {
+                this.cachedTotal = Math.max(document.documentElement.scrollWidth, body ? body.scrollWidth : 0);
+                this.cachedClient = window.innerWidth;
+                this.cachedTrackSize = window.innerWidth;
+            } else {
+                this.cachedTotal = this.target.scrollWidth;
+                this.cachedClient = this.target.clientWidth;
+                this.cachedTrackSize = this.target.getBoundingClientRect().width;
+            }
+        }
+    }
+
     _info() {
         const body = document.body;
         if (this.axis === 'y') {
-            return this.isMain
-                ? { 
-                    pos: window.pageYOffset || document.documentElement.scrollTop || (body ? body.scrollTop : 0) || 0, 
-                    total: Math.max(document.documentElement.scrollHeight, body ? body.scrollHeight : 0), 
-                    client: window.innerHeight 
-                  }
-                : { pos: this.target.scrollTop, total: this.target.scrollHeight, client: this.target.clientHeight };
+            return {
+                pos: this.isMain ? (window.pageYOffset || document.documentElement.scrollTop || (body ? body.scrollTop : 0) || 0) : this.target.scrollTop,
+                total: this.cachedTotal,
+                client: this.cachedClient
+            };
         } else {
-            return this.isMain
-                ? { 
-                    pos: window.pageXOffset || document.documentElement.scrollLeft || (body ? body.scrollLeft : 0) || 0, 
-                    total: Math.max(document.documentElement.scrollWidth, body ? body.scrollWidth : 0), 
-                    client: window.innerWidth 
-                  }
-                : { pos: this.target.scrollLeft, total: this.target.scrollWidth, client: this.target.clientWidth };
+            return {
+                pos: this.isMain ? (window.pageXOffset || document.documentElement.scrollLeft || (body ? body.scrollLeft : 0) || 0) : this.target.scrollLeft,
+                total: this.cachedTotal,
+                client: this.cachedClient
+            };
         }
     }
 
     _trackSize() {
-        if (this.axis === 'y') return this.isMain ? window.innerHeight : this.target.getBoundingClientRect().height;
-        return this.isMain ? window.innerWidth : this.target.getBoundingClientRect().width;
+        return this.cachedTrackSize;
     }
 
     // ── Update position ──
@@ -296,11 +323,11 @@ class CustomScrollbar {
             }
         }
 
-        // Hardware Acceleration (GPU): Mover la barra usando transform en lugar de top/left
+        // Hardware Acceleration (GPU): Usar translate3d para forzar composición por GPU (0 coste CPU)
         if (this.axis === 'y') {
-            this.thumb.style.transform = `translateY(${offset}px)`;
+            this.thumb.style.transform = `translate3d(0, ${offset}px, 0)`;
         } else {
-            this.thumb.style.transform = `translateX(${offset}px)`;
+            this.thumb.style.transform = `translate3d(${offset}px, 0, 0)`;
         }
     }
 
@@ -321,12 +348,26 @@ class CustomScrollbar {
         this._onResize = () => {
             if (!resizeTicking) {
                 window.requestAnimationFrame(() => {
+                    this._updateCache();
                     this._update();
                     resizeTicking = false;
                 });
                 resizeTicking = true;
             }
         };
+
+        // Mutation / Resize Observer to avoid layout thrashing during scroll
+        this.ro = new ResizeObserver(() => {
+            this._updateCache();
+            this._update();
+        });
+
+        if (this.isMain) {
+            if (document.body) this.ro.observe(document.body);
+            this.ro.observe(document.documentElement);
+        } else {
+            this.ro.observe(this.target);
+        }
 
         if (this.isMain) {
             window.addEventListener('scroll', this._onScroll, { passive: true });
@@ -337,16 +378,6 @@ class CustomScrollbar {
         }
 
         // Drag
-        this.thumb.addEventListener('mousedown', (e) => {
-            e.preventDefault();
-            this.dragging = true;
-            this.dragStart = this.axis === 'y' ? e.clientY : e.clientX;
-            this.dragStartScroll = this._info().pos;
-            this.thumb.style.cursor = 'grabbing';
-            this.thumb.style.filter = 'brightness(0.85)';
-            this.thumb.style.transition = 'filter 0.2s, border-radius 0.2s'; // Remove transform transition while dragging
-        });
-
         this._onMove = (e) => {
             if (!this.dragging) return;
             const { total, client } = this._info();
@@ -367,11 +398,24 @@ class CustomScrollbar {
                 this.thumb.style.cursor = 'grab';
                 this.thumb.style.filter = '';
                 this.thumb.style.transition = 'transform 0.15s ease-out, filter 0.2s, border-radius 0.2s';
+                document.removeEventListener('mousemove', this._onMove, { passive: true });
+                document.removeEventListener('mouseup', this._onUp);
             }
         };
 
-        document.addEventListener('mousemove', this._onMove);
-        document.addEventListener('mouseup',   this._onUp);
+        this.thumb.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            this.dragging = true;
+            this.dragStart = this.axis === 'y' ? e.clientY : e.clientX;
+            this.dragStartScroll = this._info().pos;
+            this.thumb.style.cursor = 'grabbing';
+            this.thumb.style.filter = 'brightness(0.85)';
+            this.thumb.style.transition = 'filter 0.2s, border-radius 0.2s'; // Remove transform transition while dragging
+            
+            // OPTIMIZATION: Only bind global mousemove when dragging to save massive CPU
+            document.addEventListener('mousemove', this._onMove, { passive: true });
+            document.addEventListener('mouseup', this._onUp);
+        });
 
         // Click track
         this.track.addEventListener('click', (e) => {
@@ -448,6 +492,7 @@ class CustomScrollbar {
         }
         document.removeEventListener('mousemove', this._onMove);
         document.removeEventListener('mouseup',   this._onUp);
+        if (this.ro) this.ro.disconnect();
     }
 }
 
