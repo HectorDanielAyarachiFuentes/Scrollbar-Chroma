@@ -477,6 +477,59 @@ input[type="color"]::-webkit-color-swatch {
     background: var(--accent-1);
 }
 
+/* ── Styles Grid (Tab Estilos) ───────────── */
+.styles-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+    margin-top: 4px;
+}
+
+.style-item {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    background: rgba(255, 255, 255, 0.02);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: 10px 12px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    user-select: none;
+}
+
+.style-item:hover {
+    background: var(--bg-hover);
+    border-color: rgba(255, 255, 255, 0.12);
+    transform: translateY(-2px);
+}
+
+.style-item:active {
+    transform: translateY(0);
+}
+
+.style-item-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.style-item-icon {
+    font-size: 14px;
+}
+
+.style-item-name {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.style-item-desc {
+    font-size: 10px;
+    color: var(--text-secondary);
+    line-height: 1.2;
+}
+
 .gradient-item {
     display: flex;
     align-items: center;

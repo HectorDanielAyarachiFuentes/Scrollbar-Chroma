@@ -20,7 +20,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const tabBtns = document.querySelectorAll('.tab-btn');
     const tabContents = document.querySelectorAll('.tab-content');
 
-    // Advanced Colors
+    // Advanced Colors & Features
     const toggleAdvancedColors = document.getElementById('toggle-advanced-colors');
     const trackColorInput = document.getElementById('track-color');
     const trackColor2Input = document.getElementById('track-color-2');
@@ -169,7 +169,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
 
     // Load saved settings
-    chrome.storage.local.get(['extensionEnabled', 'showText', 'showTextInternal', 'scrollbarText', 'textColor', 'theme', 'syncBrowserTheme', 'browserThemeColors', 'advancedColorsEnabled', 'trackColor', 'trackColor2', 'thumbColor1', 'thumbColor2', 'scrollbarSize', 'scrollbarRadius', 'separateInternalSize', 'internalScrollbarSize', 'thumbMinSize', 'enableInternalScrollbars'], (result) => {
+    chrome.storage.local.get(['extensionEnabled', 'showText', 'showTextInternal', 'scrollbarText', 'textColor', 'theme', 'syncBrowserTheme', 'browserThemeColors', 'advancedColorsEnabled', 'trackColor', 'trackColor2', 'thumbColor1', 'thumbColor2', 'scrollbarSize', 'scrollbarRadius', 'separateInternalSize', 'internalScrollbarSize', 'thumbMinSize', 'enableInternalScrollbars', 'animatedBgEnabled'], (result) => {
         if (result.extensionEnabled !== undefined) {
             toggleExtension.checked = result.extensionEnabled;
             updateStatus(result.extensionEnabled);
@@ -237,6 +237,206 @@ document.addEventListener('DOMContentLoaded', () => {
         enableInternalScrollbars.checked = enableInternals;
         updateInternalOptionsUI(enableInternals);
     });
+
+    // ── Predefined Styles ─────────────────────────────────────────
+    const predefinedStyles = [
+        {
+            name: 'Minimalista',
+            icon: '📏',
+            desc: 'Fina y discreta',
+            settings: { scrollbarSize: 6, scrollbarRadius: 0, showText: false, thumbMinSize: 20 }
+        },
+        {
+            name: 'Mac OS',
+            icon: '🍎',
+            desc: 'Redondeada y clásica',
+            settings: { scrollbarSize: 10, scrollbarRadius: 5, showText: false, thumbMinSize: 40 }
+        },
+        {
+            name: 'Windows 11',
+            icon: '🪟',
+            desc: 'Estilo fluido',
+            settings: { scrollbarSize: 12, scrollbarRadius: 6, showText: false, thumbMinSize: 30 }
+        },
+        {
+            name: 'Aero Glass',
+            icon: '🧊',
+            desc: 'Efecto cristal de Win 7',
+            settings: { scrollbarSize: 15, scrollbarRadius: 5, showText: false, thumbMinSize: 45 }
+        },
+        {
+            name: 'Píldora',
+            icon: '💊',
+            desc: 'Gruesa y muy redonda',
+            settings: { scrollbarSize: 16, scrollbarRadius: 20, showText: false, thumbMinSize: 50 }
+        },
+        {
+            name: 'Retro',
+            icon: '🕹️',
+            desc: 'Cuadrada y ancha',
+            settings: { scrollbarSize: 18, scrollbarRadius: 0, showText: false, thumbMinSize: 30 }
+        },
+        {
+            name: 'DULCE',
+            icon: '🍭',
+            desc: 'Firma personalizada',
+            settings: { scrollbarSize: 24, scrollbarRadius: 12, showText: true, scrollbarText: 'DULCE', thumbMinSize: 80 }
+        }
+    ];
+
+    const stylesGrid = document.getElementById('styles-grid');
+    if (stylesGrid) {
+        predefinedStyles.forEach(style => {
+            const item = document.createElement('div');
+            item.className = 'style-item';
+            
+            const header = document.createElement('div');
+            header.className = 'style-item-header';
+            
+            const icon = document.createElement('span');
+            icon.className = 'style-item-icon';
+            icon.textContent = style.icon;
+            
+            const name = document.createElement('span');
+            name.className = 'style-item-name';
+            name.textContent = style.name;
+            
+            header.appendChild(icon);
+            header.appendChild(name);
+            
+            const desc = document.createElement('span');
+            desc.className = 'style-item-desc';
+            desc.textContent = style.desc;
+            
+            item.appendChild(header);
+            item.appendChild(desc);
+            
+            item.addEventListener('click', () => {
+                // Apply settings to storage
+                chrome.storage.local.set(style.settings, () => {
+                    // Update UI elements
+                    if (style.settings.scrollbarSize !== undefined && scrollbarSizeInput) {
+                        scrollbarSizeInput.value = style.settings.scrollbarSize;
+                        if (sizeVal) sizeVal.textContent = style.settings.scrollbarSize + 'px';
+                    }
+                    if (style.settings.scrollbarRadius !== undefined && scrollbarRadiusInput) {
+                        scrollbarRadiusInput.value = style.settings.scrollbarRadius;
+                        if (radiusVal) radiusVal.textContent = style.settings.scrollbarRadius + 'px';
+                    }
+                    if (style.settings.thumbMinSize !== undefined && thumbMinSizeInput) {
+                        thumbMinSizeInput.value = style.settings.thumbMinSize;
+                        if (thumbMinVal) thumbMinVal.textContent = style.settings.thumbMinSize + 'px';
+                    }
+                    if (style.settings.showText !== undefined && toggleText) {
+                        toggleText.checked = style.settings.showText;
+                        if (customTextContainer) {
+                            customTextContainer.style.display = style.settings.showText ? 'flex' : 'none';
+                        }
+                    }
+                    if (style.settings.scrollbarText !== undefined && customTextInput) {
+                        customTextInput.value = style.settings.scrollbarText;
+                    }
+                    
+                    updateDimensionPreview();
+                    
+                    // Visual feedback
+                    const originalBorder = item.style.borderColor;
+                    item.style.borderColor = 'var(--accent-1)';
+                    item.style.transform = 'scale(0.96)';
+                    setTimeout(() => {
+                        item.style.borderColor = originalBorder;
+                        item.style.transform = '';
+                    }, 150);
+                });
+            });
+            
+            stylesGrid.appendChild(item);
+        });
+    }
+
+    // ── Animated Effects ──────────────────────────────────────────
+    const animatedEffects = [
+        { id: 'none', name: 'Ninguno', icon: '🚫', desc: 'Sin animación' },
+        { id: 'stripes', name: 'Franjas', icon: '💈', desc: 'Líneas diagonales' },
+        { id: 'waves', name: 'Ondas', icon: '🌊', desc: 'Movimiento fluido' },
+        { id: 'dots', name: 'Burbujas', icon: '🫧', desc: 'Puntos flotantes' },
+        { id: 'stars', name: 'Estrellas', icon: '✨', desc: 'Destellos mágicos' },
+        { id: 'pokemon', name: 'Pokémon', icon: '🔴', desc: 'Atrápalos ya' },
+        { id: 'wind', name: 'Viento', icon: '💨', desc: 'Ráfagas veloces' },
+        { id: 'air', name: 'Aire', icon: '☁️', desc: 'Nubes suaves' },
+        { id: 'fire', name: 'Fuego', icon: '🔥', desc: 'Llamas intensas' },
+        { id: 'electric', name: 'Rayo', icon: '⚡', desc: 'Alta tensión' },
+        { id: 'matrix', name: 'Matrix', icon: '💻', desc: 'Código binario' },
+        { id: 'hearts', name: 'Amor', icon: '💖', desc: 'Corazones' },
+        { id: 'snow', name: 'Nieve', icon: '❄️', desc: 'Copos cayendo' },
+        { id: 'leaves', name: 'Hojas', icon: '🍂', desc: 'Otoño' },
+        { id: 'honeycomb', name: 'Panal', icon: '🐝', desc: 'Hexágonos' },
+        { id: 'zigzag', name: 'ZigZag', icon: '〰️', desc: 'Líneas quebradas' },
+        { id: 'checkers', name: 'Ajedrez', icon: '🏁', desc: 'Cuadros moviéndose' },
+        { id: 'triangles', name: 'Geometría', icon: '📐', desc: 'Triángulos' },
+        { id: 'confetti', name: 'Confeti', icon: '🎉', desc: 'Fiesta' },
+        { id: 'dna', name: 'ADN', icon: '🧬', desc: 'Doble hélice' },
+        { id: 'radar', name: 'Radar', icon: '📡', desc: 'Barrido circular' }
+    ];
+
+    const effectsGrid = document.getElementById('effects-grid');
+    if (effectsGrid) {
+        animatedEffects.forEach(effect => {
+            const item = document.createElement('div');
+            item.className = 'style-item';
+            
+            const header = document.createElement('div');
+            header.className = 'style-item-header';
+            
+            const icon = document.createElement('span');
+            icon.className = 'style-item-icon';
+            icon.textContent = effect.icon;
+            
+            const name = document.createElement('span');
+            name.className = 'style-item-name';
+            name.textContent = effect.name;
+            
+            header.appendChild(icon);
+            header.appendChild(name);
+            
+            const desc = document.createElement('span');
+            desc.className = 'style-item-desc';
+            desc.textContent = effect.desc;
+            
+            item.appendChild(header);
+            item.appendChild(desc);
+            
+            // Set initial active state
+            chrome.storage.local.get(['animatedSvgStyle', 'animatedBgEnabled'], (res) => {
+                const currentStyle = res.animatedSvgStyle || (res.animatedBgEnabled ? 'stripes' : 'none');
+                if (currentStyle === effect.id) {
+                    item.style.borderColor = 'var(--accent-1)';
+                    item.style.background = 'rgba(168,85,247,0.1)';
+                }
+            });
+            
+            item.addEventListener('click', () => {
+                // Update active state in UI
+                Array.from(effectsGrid.children).forEach(child => {
+                    child.style.borderColor = 'var(--border-color)';
+                    child.style.background = 'rgba(255, 255, 255, 0.02)';
+                });
+                item.style.borderColor = 'var(--accent-1)';
+                item.style.background = 'rgba(168,85,247,0.1)';
+
+                // Save to storage
+                chrome.storage.local.set({ animatedSvgStyle: effect.id });
+                
+                // Visual feedback
+                item.style.transform = 'scale(0.96)';
+                setTimeout(() => {
+                    item.style.transform = '';
+                }, 150);
+            });
+            
+            effectsGrid.appendChild(item);
+        });
+    }
 
     // Tab Switching
     tabBtns.forEach(btn => {
