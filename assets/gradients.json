@@ -1,5 +1,9 @@
 [
     {
+        "name": "Chroma",
+        "colors": ["#a855f7", "#3b82f6"]
+    },
+    {
         "name": "Omolon",
         "colors": ["#091E3A", "#2F80ED", "#2D9EE0"]
     },

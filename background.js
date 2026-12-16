@@ -50,7 +50,13 @@ if (typeof browser !== 'undefined' && browser.theme) {
     });
 }
 
-// Actualizar colores al iniciar el background script
+// Actualizar colores al instalar, iniciar o despertar el background script
+if (chrome.runtime?.onInstalled) {
+    chrome.runtime.onInstalled.addListener(() => updateBrowserThemeColors());
+}
+if (chrome.runtime?.onStartup) {
+    chrome.runtime.onStartup.addListener(() => updateBrowserThemeColors());
+}
 updateBrowserThemeColors();
 
 // Escuchar si el usuario activa la opción en el popup para forzar actualización

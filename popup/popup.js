@@ -1,5 +1,61 @@
 document.addEventListener('DOMContentLoaded', () => {
+    const root = document.documentElement;
+
+    const DEFAULT_SETTINGS = {
+        extensionEnabled: true,
+        autoHide: false,
+        showText: true,
+        showTextInternal: true,
+        scrollbarText: 'NAV',
+        textColor: '#ffffff',
+        theme: 'Chroma',
+        themeColors: ['#a855f7', '#3b82f6'],
+        syncBrowserTheme: false,
+        browserThemeColors: null,
+        advancedColorsEnabled: false,
+        glassEffect: false,
+        trackColor: '#141418',
+        trackColor2: '#141418',
+        thumbColor1: '#a855f7',
+        thumbColor2: '#3b82f6',
+        advancedThumbGradientString: null,
+        advancedTrackGradientString: null,
+        advancedThumbGradientName: '',
+        advancedTrackGradientName: '',
+        scrollbarSize: 14,
+        enableHorizontalMain: true,
+        enableInternalScrollbars: false,
+        separateInternalSize: false,
+        internalScrollbarSize: 8,
+        scrollbarRadius: 10,
+        thumbMinSize: 40,
+        animatedSvgStyle: 'none',
+        styleVariant: 'default',
+        activeStylePreset: '',
+        excludedDomains: []
+    };
+
+    const Presets = globalThis.ScrollbarChromaPresets;
+
+    function injectPreviewPresetStyles() {
+        if (!Presets || document.getElementById('presets-preview-style')) return;
+        const styleEl = document.createElement('style');
+        styleEl.id = 'presets-preview-style';
+        let css = Presets.STYLE_VARIANT_CSS + '\n';
+        Presets.ANIMATED_EFFECTS.forEach(eff => {
+            if (eff.id !== 'none') {
+                css += Presets.buildEffectCss(eff.id, '.effect-preview-thumb');
+            }
+        });
+        styleEl.textContent = css;
+        document.head.appendChild(styleEl);
+    }
+    injectPreviewPresetStyles();
+
+    // ── Element references ──────────────────────────────────────
+    const versionBadge = document.getElementById('version-badge');
     const toggleExtension = document.getElementById('toggle-extension');
+    const toggleAutoHide = document.getElementById('toggle-autohide');
     const toggleText = document.getElementById('toggle-text');
     const toggleTextInternal = document.getElementById('toggle-text-internal');
     const customTextInput = document.getElementById('custom-text-input');
@@ -7,21 +63,28 @@ document.addEventListener('DOMContentLoaded', () => {
     const customTextContainer = document.getElementById('custom-text-container');
     const toggleSync = document.getElementById('toggle-sync');
     const statusMessage = document.getElementById('status-message');
-    const root = document.documentElement;
 
-    // Detect Firefox to show WebKit compatibility instructions
-    const isFirefox = navigator.userAgent.includes("Firefox");
-    if (isFirefox) {
-        const ffAlert = document.getElementById('firefox-alert');
-        if (ffAlert) ffAlert.classList.add('visible');
-    }
+    const siteBar = document.getElementById('site-bar');
+    const siteDot = document.getElementById('site-dot');
+    const currentSiteHostEl = document.getElementById('current-site-host');
+    const toggleSiteExcludeBtn = document.getElementById('toggle-site-exclude');
 
-    // Tabs
     const tabBtns = document.querySelectorAll('.tab-btn');
     const tabContents = document.querySelectorAll('.tab-content');
+    const disableableTabs = ['basic', 'advanced', 'styles', 'dimension']
+        .map(id => document.getElementById(`tab-${id}`))
+        .filter(Boolean);
 
-    // Advanced Colors & Features
+    const gradientGrid = document.getElementById('gradient-grid');
+    const activeThemeDisplay = document.getElementById('active-theme-display');
+    const gradientSearch = document.getElementById('gradient-search');
+
+    const stylesGrid = document.getElementById('styles-grid');
+    const effectsGrid = document.getElementById('effects-grid');
+    const clearStyleVariantBtn = document.getElementById('clear-style-variant-btn');
+
     const toggleAdvancedColors = document.getElementById('toggle-advanced-colors');
+    const toggleGlassEffect = document.getElementById('toggle-glass-effect');
     const trackColorInput = document.getElementById('track-color');
     const trackColor2Input = document.getElementById('track-color-2');
     const thumbColor1Input = document.getElementById('thumb-color-1');
@@ -31,7 +94,17 @@ document.addEventListener('DOMContentLoaded', () => {
     const presetThumb = document.getElementById('preset-thumb');
     const presetTrack = document.getElementById('preset-track');
 
+    const excludeDomainInput = document.getElementById('exclude-domain-input');
+    const addExcludeBtn = document.getElementById('add-exclude-btn');
+    const excludedSitesList = document.getElementById('excluded-sites-list');
+
+    const exportConfigBtn = document.getElementById('export-config-btn');
+    const importConfigBtn = document.getElementById('import-config-btn');
+    const resetConfigBtn = document.getElementById('reset-config-btn');
+    const importConfigFile = document.getElementById('import-config-file');
+
     const scrollbarSizeInput = document.getElementById('scrollbar-size');
+    const enableHorizontalMain = document.getElementById('enable-horizontal-main');
     const scrollbarRadiusInput = document.getElementById('scrollbar-radius');
     const enableInternalScrollbars = document.getElementById('enable-internal-scrollbars');
     const separateInternalSize = document.getElementById('separate-internal-size');
@@ -44,42 +117,269 @@ document.addEventListener('DOMContentLoaded', () => {
     const thumbMinSizeInput = document.getElementById('thumb-min-size');
     const thumbMinVal = document.getElementById('thumb-min-val');
 
-    // ── Live preview ──────────────────────────────────────────────
     const previewThumb = document.getElementById('preview-thumb');
     const previewTrack = document.getElementById('preview-track');
-    function updateDimensionPreview() {
-        if (!previewThumb) return;
-        const size   = scrollbarSizeInput   ? parseInt(scrollbarSizeInput.value)   : 14;
-        const radius = scrollbarRadiusInput ? parseInt(scrollbarRadiusInput.value) : 10;
-        previewThumb.style.width        = `${size}px`;
-        previewThumb.style.borderRadius = `${radius}px`;
-        if (previewTrack) previewTrack.style.borderRadius = `${radius}px`;
-    }
-    if (scrollbarSizeInput)   scrollbarSizeInput.addEventListener('input',   updateDimensionPreview);
-    if (scrollbarRadiusInput) scrollbarRadiusInput.addEventListener('input', updateDimensionPreview);
-    updateDimensionPreview();
+    const previewText = document.getElementById('preview-text');
+    const toastEl = document.getElementById('toast');
 
     let gradientsData = [];
-    let activeThemeName = 'Purple';
+    let state = { ...DEFAULT_SETTINGS };
+    let currentTabHost = null;
+    let toastTimer = null;
+    let resetConfirmTimer = null;
+    let resetAwaitingConfirm = false;
 
-    const gradientGrid = document.getElementById('gradient-grid');
-    const activeThemeDisplay = document.getElementById('active-theme-display');
-    const gradientSearch = document.getElementById('gradient-search');
+    // ── Manifest Version Badge ──────────────────────────────────
+    try {
+        const manifest = chrome.runtime.getManifest();
+        if (versionBadge && manifest?.version) {
+            versionBadge.textContent = `v${manifest.version}`;
+        }
+    } catch (_) {
+        // Ignore if unavailable outside extension context
+    }
 
+    // ── Utilities ───────────────────────────────────────────────
+    function showToast(message) {
+        if (!toastEl) return;
+        toastEl.textContent = message;
+        toastEl.classList.add('visible');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toastEl.classList.remove('visible'), 2400);
+    }
+
+    function normalizeDomain(raw) {
+        if (!raw || typeof raw !== 'string') return '';
+        let cleaned = raw.trim().toLowerCase();
+        cleaned = cleaned.replace(/^[a-z]+:\/\//, '');
+        cleaned = cleaned.split('/')[0].split('?')[0].split('#')[0];
+        cleaned = cleaned.split(':')[0];
+        cleaned = cleaned.replace(/^\.+|\.+$/g, '');
+        if (!cleaned || /\s/.test(cleaned)) return '';
+        return cleaned;
+    }
+
+    function isHostExcluded(host, excludedList) {
+        if (!host || !Array.isArray(excludedList)) return false;
+        const lower = host.toLowerCase();
+        return excludedList.some(d => lower === d || lower.endsWith(`.${d}`));
+    }
+
+    const pendingWrites = {};
+    let writeTimer = null;
+    function saveDebounced(patch, delay = 80) {
+        Object.assign(state, patch);
+        Object.assign(pendingWrites, patch);
+        clearTimeout(writeTimer);
+        writeTimer = setTimeout(() => {
+            const payload = { ...pendingWrites };
+            for (const k of Object.keys(pendingWrites)) delete pendingWrites[k];
+            chrome.storage.local.set(payload);
+        }, delay);
+    }
+
+    function saveImmediate(patch, callback) {
+        Object.assign(state, patch);
+        chrome.storage.local.set(patch, callback);
+    }
+
+    function removeStorageKeys(keys) {
+        keys.forEach(k => { state[k] = null; });
+        chrome.storage.local.remove(keys);
+    }
+
+    // ── Live Dimension & Style Preview ──────────────────────────
+    function updateDimensionPreview() {
+        if (!previewThumb) return;
+        const size = scrollbarSizeInput ? parseInt(scrollbarSizeInput.value, 10) : state.scrollbarSize;
+        const radius = scrollbarRadiusInput ? parseInt(scrollbarRadiusInput.value, 10) : state.scrollbarRadius;
+
+        previewThumb.style.width = `${size}px`;
+        previewThumb.style.borderRadius = `${radius}px`;
+        if (previewTrack) previewTrack.style.borderRadius = `${radius}px`;
+
+        let thumbGrad;
+        let trackBg = 'rgba(0, 0, 0, 0.3)';
+        if (state.advancedColorsEnabled) {
+            thumbGrad = state.advancedThumbGradientString
+                ? `linear-gradient(180deg, ${state.advancedThumbGradientString})`
+                : `linear-gradient(180deg, ${state.thumbColor1}, ${state.thumbColor2})`;
+            trackBg = state.advancedTrackGradientString
+                ? `linear-gradient(180deg, ${state.advancedTrackGradientString})`
+                : `linear-gradient(180deg, ${state.trackColor}, ${state.trackColor2 || state.trackColor})`;
+        } else if (state.syncBrowserTheme && state.browserThemeColors?.c1 && state.browserThemeColors?.c2) {
+            thumbGrad = `linear-gradient(180deg, ${state.browserThemeColors.c1}, ${state.browserThemeColors.c2})`;
+        } else {
+            const colors = Array.isArray(state.themeColors) && state.themeColors.length > 0
+                ? state.themeColors
+                : ['#a855f7', '#3b82f6'];
+            thumbGrad = colors.length === 1
+                ? colors[0]
+                : `linear-gradient(180deg, ${colors.join(', ')})`;
+        }
+
+        previewThumb.style.background = thumbGrad;
+        previewThumb.classList.toggle('glass', Boolean(state.glassEffect));
+        if (previewTrack) {
+            previewTrack.className = 'dim-preview-track sp-track';
+            if (state.styleVariant && state.styleVariant !== 'default') {
+                previewTrack.classList.add(`sp-variant-${state.styleVariant}`);
+            }
+            previewTrack.style.background = trackBg;
+        }
+        previewThumb.className = 'dim-preview-thumb sp-thumb';
+        if (state.glassEffect) previewThumb.classList.add('sp-glass');
+
+        if (previewText) {
+            const text = state.showText ? (state.scrollbarText || '').toUpperCase() : '';
+            previewText.textContent = text;
+            previewText.style.color = state.textColor || '#ffffff';
+            previewText.style.display = text ? 'block' : 'none';
+        }
+    }
+
+    // ── Predefined Styles & Animated Effects (via shared Presets) ──
+    function renderStyleCards() {
+        if (!stylesGrid || !Presets) return;
+        stylesGrid.innerHTML = '';
+        Presets.PREDEFINED_STYLES.forEach(style => {
+            const item = document.createElement('div');
+            item.className = 'style-item';
+            item.dataset.styleId = style.id;
+            if (state.activeStylePreset === style.id || state.styleVariant === style.id) {
+                item.classList.add('active');
+            }
+
+            const slot = document.createElement('div');
+            slot.className = 'style-preview-slot';
+
+            const miniTrack = document.createElement('div');
+            miniTrack.className = `sp-track sp-variant-${style.id}`;
+            const scaledW = Math.max(8, Math.min(18, Math.round(style.settings.scrollbarSize * 0.72)));
+            const scaledR = Math.min(10, Math.round(style.settings.scrollbarRadius * 0.6));
+            miniTrack.style.width = `${scaledW}px`;
+            miniTrack.style.borderRadius = `${scaledR}px`;
+
+            const miniThumb = document.createElement('div');
+            miniThumb.className = 'sp-thumb';
+            if (style.settings.glassEffect) miniThumb.classList.add('sp-glass');
+            miniThumb.style.borderRadius = `${scaledR}px`;
+
+            if (style.settings.showText && style.settings.scrollbarText) {
+                const lbl = document.createElement('span');
+                lbl.className = 'sp-label';
+                lbl.textContent = style.settings.scrollbarText;
+                miniThumb.appendChild(lbl);
+            }
+
+            miniTrack.appendChild(miniThumb);
+            slot.appendChild(miniTrack);
+
+            const meta = document.createElement('div');
+            meta.className = 'style-item-meta';
+
+            const name = document.createElement('span');
+            name.className = 'style-item-name';
+            name.textContent = style.name;
+
+            const desc = document.createElement('span');
+            desc.className = 'style-item-desc';
+            desc.textContent = style.desc;
+
+            meta.appendChild(name);
+            meta.appendChild(desc);
+
+            item.appendChild(slot);
+            item.appendChild(meta);
+
+            item.addEventListener('click', () => {
+                const patch = { ...style.settings, activeStylePreset: style.id };
+                saveImmediate(patch, () => {
+                    syncUIFromState();
+                    showToast(`Estilo "${style.name}" aplicado`);
+                });
+            });
+
+            stylesGrid.appendChild(item);
+        });
+    }
+
+    function updateStyleCardsSelection() {
+        if (!stylesGrid) return;
+        stylesGrid.querySelectorAll('.style-item').forEach(el => {
+            const isSelected = el.dataset.styleId === state.activeStylePreset
+                || (!state.activeStylePreset && el.dataset.styleId === state.styleVariant);
+            el.classList.toggle('active', isSelected);
+        });
+    }
+
+    function renderEffectCards() {
+        if (!effectsGrid || !Presets) return;
+        effectsGrid.innerHTML = '';
+        const currentEff = Presets.resolveEffectId(state.animatedSvgStyle);
+        Presets.ANIMATED_EFFECTS.forEach(effect => {
+            const item = document.createElement('div');
+            item.className = 'style-item';
+            item.dataset.effectId = effect.id;
+            if (currentEff === effect.id) item.classList.add('active');
+
+            const slot = document.createElement('div');
+            slot.className = 'style-preview-slot';
+
+            const previewThumbEl = document.createElement('div');
+            previewThumbEl.className = 'effect-preview-thumb';
+            if (effect.id !== 'none') {
+                previewThumbEl.classList.add(`sp-animated-${effect.id}`);
+            }
+            slot.appendChild(previewThumbEl);
+
+            const meta = document.createElement('div');
+            meta.className = 'style-item-meta';
+
+            const name = document.createElement('span');
+            name.className = 'style-item-name';
+            name.textContent = effect.name;
+
+            const desc = document.createElement('span');
+            desc.className = 'style-item-desc';
+            desc.textContent = effect.desc;
+
+            meta.appendChild(name);
+            meta.appendChild(desc);
+
+            item.appendChild(slot);
+            item.appendChild(meta);
+
+            item.addEventListener('click', () => {
+                saveImmediate({ animatedSvgStyle: effect.id });
+                updateEffectCardsSelection();
+            });
+
+            effectsGrid.appendChild(item);
+        });
+    }
+
+    function updateEffectCardsSelection() {
+        if (!effectsGrid || !Presets) return;
+        const currentEff = Presets.resolveEffectId(state.animatedSvgStyle);
+        effectsGrid.querySelectorAll('.style-item').forEach(el => {
+            el.classList.toggle('active', el.dataset.effectId === currentEff);
+        });
+    }
+
+    // ── Gradient Grid ───────────────────────────────────────────
     function renderGradients(query = '') {
         if (!gradientGrid) return;
         gradientGrid.innerHTML = '';
         const lowerQuery = query.toLowerCase().trim();
 
         gradientsData.forEach((grad) => {
-            if (lowerQuery && !grad.name.toLowerCase().includes(lowerQuery)) {
-                return;
-            }
+            if (lowerQuery && !grad.name.toLowerCase().includes(lowerQuery)) return;
 
             const item = document.createElement('div');
             item.className = 'gradient-item';
             item.title = grad.name;
-            if (grad.name.toLowerCase() === activeThemeName.toLowerCase()) {
+            if (grad.name.toLowerCase() === (state.theme || '').toLowerCase()) {
                 item.classList.add('active');
                 if (activeThemeDisplay) activeThemeDisplay.textContent = grad.name;
             }
@@ -101,642 +401,698 @@ document.addEventListener('DOMContentLoaded', () => {
             item.appendChild(nameSpan);
 
             item.addEventListener('click', () => {
-                document.querySelectorAll('.gradient-item').forEach(el => el.classList.remove('active'));
+                gradientGrid.querySelectorAll('.gradient-item').forEach(el => el.classList.remove('active'));
                 item.classList.add('active');
-                activeThemeName = grad.name;
                 if (activeThemeDisplay) activeThemeDisplay.textContent = grad.name;
 
-                chrome.storage.local.set({
+                saveImmediate({
                     theme: grad.name,
                     themeColors: grad.colors
                 });
 
-                if (colors.length > 0) {
-                    const c1 = colors[0];
-                    const c2 = colors[colors.length - 1];
-                    chrome.storage.local.get(['syncBrowserTheme'], (syncRes) => {
-                        if (!syncRes.syncBrowserTheme) {
-                            root.style.setProperty('--accent-1', c1);
-                            root.style.setProperty('--accent-2', c2);
-                        }
-                    });
+                if (colors.length > 0 && !state.syncBrowserTheme) {
+                    root.style.setProperty('--accent-1', colors[0]);
+                    root.style.setProperty('--accent-2', colors[colors.length - 1]);
+                    root.style.setProperty('--sc-c1', colors[0]);
+                    root.style.setProperty('--sc-c2', colors[colors.length - 1]);
                 }
+                updateDimensionPreview();
             });
 
             gradientGrid.appendChild(item);
         });
     }
 
-    if (gradientSearch) {
-        gradientSearch.addEventListener('input', (e) => {
-            renderGradients(e.target.value);
+    function activateTheme(themeName, applyVariables = true) {
+        if (activeThemeDisplay) activeThemeDisplay.textContent = themeName;
+        if (gradientGrid) {
+            gradientGrid.querySelectorAll('.gradient-item').forEach(el => {
+                el.classList.toggle('active', el.title.toLowerCase() === themeName.toLowerCase());
+            });
+        }
+
+        const grad = gradientsData.find(g => g.name.toLowerCase() === themeName.toLowerCase());
+        const colors = grad?.colors?.length ? grad.colors : state.themeColors;
+        if (colors && colors.length > 0 && applyVariables) {
+            root.style.setProperty('--accent-1', colors[0]);
+            root.style.setProperty('--accent-2', colors[colors.length - 1]);
+            root.style.setProperty('--sc-c1', colors[0]);
+            root.style.setProperty('--sc-c2', colors[colors.length - 1]);
+        }
+    }
+
+    // ── Site Exclusion Management ───────────────────────────────
+    function updateSiteBarUI() {
+        if (!siteBar || !currentTabHost) return;
+        siteBar.style.display = 'flex';
+        currentSiteHostEl.textContent = currentTabHost;
+
+        const excluded = isHostExcluded(currentTabHost, state.excludedDomains);
+        if (siteDot) siteDot.classList.toggle('paused', excluded);
+        if (toggleSiteExcludeBtn) {
+            toggleSiteExcludeBtn.classList.toggle('is-excluded', excluded);
+            toggleSiteExcludeBtn.textContent = excluded ? 'Reactivar aquí' : 'Pausar en este sitio';
+        }
+    }
+
+    function renderExcludedSites() {
+        if (!excludedSitesList) return;
+        excludedSitesList.innerHTML = '';
+        const list = Array.isArray(state.excludedDomains) ? state.excludedDomains : [];
+
+        if (list.length === 0) {
+            const p = document.createElement('p');
+            p.className = 'hint-text';
+            p.textContent = 'No hay sitios excluidos.';
+            excludedSitesList.appendChild(p);
+            return;
+        }
+
+        list.forEach(domain => {
+            const chip = document.createElement('span');
+            chip.className = 'excluded-chip';
+
+            const label = document.createElement('span');
+            label.textContent = domain;
+
+            const removeBtn = document.createElement('button');
+            removeBtn.className = 'excluded-remove';
+            removeBtn.type = 'button';
+            removeBtn.title = `Quitar ${domain}`;
+            removeBtn.textContent = '×';
+            removeBtn.addEventListener('click', () => {
+                const updated = state.excludedDomains.filter(d => d !== domain);
+                saveImmediate({ excludedDomains: updated });
+                renderExcludedSites();
+                updateSiteBarUI();
+            });
+
+            chip.appendChild(label);
+            chip.appendChild(removeBtn);
+            excludedSitesList.appendChild(chip);
         });
     }
+
+    function detectCurrentTabHost() {
+        if (!chrome.tabs) return;
+        chrome.tabs.query({ active: true, lastFocusedWindow: true }, (tabs) => {
+            const tab = tabs && tabs[0];
+            if (!tab) return;
+
+            if (tab.url) {
+                try {
+                    const url = new URL(tab.url);
+                    if (url.protocol === 'http:' || url.protocol === 'https:') {
+                        currentTabHost = url.hostname.toLowerCase();
+                        updateSiteBarUI();
+                        return;
+                    }
+                } catch (_) {
+                    // Fall back to messaging the content script
+                }
+            }
+
+            if (tab.id !== undefined) {
+                chrome.tabs.sendMessage(tab.id, { type: 'GET_HOST' }, (response) => {
+                    if (chrome.runtime.lastError) return;
+                    if (response && response.host) {
+                        currentTabHost = String(response.host).toLowerCase();
+                        updateSiteBarUI();
+                    }
+                });
+            }
+        });
+    }
+
+    if (toggleSiteExcludeBtn) {
+        toggleSiteExcludeBtn.addEventListener('click', () => {
+            if (!currentTabHost) return;
+            const list = Array.isArray(state.excludedDomains) ? [...state.excludedDomains] : [];
+            const excluded = isHostExcluded(currentTabHost, list);
+            const updated = excluded
+                ? list.filter(d => currentTabHost !== d && !currentTabHost.endsWith(`.${d}`))
+                : [...new Set([...list, currentTabHost])];
+
+            saveImmediate({ excludedDomains: updated });
+            renderExcludedSites();
+            updateSiteBarUI();
+            showToast(excluded ? `Activado en ${currentTabHost}` : `Pausado en ${currentTabHost}`);
+        });
+    }
+
+    if (addExcludeBtn && excludeDomainInput) {
+        const handleAddExclude = () => {
+            const domain = normalizeDomain(excludeDomainInput.value);
+            if (!domain) {
+                showToast('Ingresa un dominio válido (ej: docs.google.com)');
+                return;
+            }
+            const list = Array.isArray(state.excludedDomains) ? state.excludedDomains : [];
+            if (!list.includes(domain)) {
+                saveImmediate({ excludedDomains: [...list, domain] });
+                renderExcludedSites();
+                updateSiteBarUI();
+                showToast(`${domain} excluido`);
+            }
+            excludeDomainInput.value = '';
+        };
+        addExcludeBtn.addEventListener('click', handleAddExclude);
+        excludeDomainInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                handleAddExclude();
+            }
+        });
+    }
+
+    // ── UI State Hydration ──────────────────────────────────────
+    function updateStatus(isEnabled) {
+        if (isEnabled) {
+            statusMessage.textContent = 'Activo';
+            statusMessage.style.color = 'var(--accent-1)';
+        } else {
+            statusMessage.textContent = 'Inactivo';
+            statusMessage.style.color = 'var(--text-secondary)';
+        }
+        disableableTabs.forEach(tabEl => {
+            tabEl.classList.toggle('is-disabled', !isEnabled);
+        });
+    }
+
+    function updateAdvancedUI(isAdvanced) {
+        if (advancedColorsCard) advancedColorsCard.classList.toggle('card-disabled', !isAdvanced);
+        if (advancedPresetsCard) advancedPresetsCard.classList.toggle('card-disabled', !isAdvanced);
+    }
+
+    function updateInternalOptionsUI(enableInternals) {
+        if (separateInternalSizeOption) {
+            separateInternalSizeOption.style.display = enableInternals ? 'flex' : 'none';
+        }
+        if (internalSizeContainer) {
+            internalSizeContainer.style.display = (enableInternals && separateInternalSize?.checked) ? 'flex' : 'none';
+        }
+    }
+
+    function updateSyncUI(isSync, browserThemeColors) {
+        const headerRow = document.querySelector('.gradient-header-row');
+        if (gradientGrid) gradientGrid.classList.toggle('card-disabled', isSync);
+        if (headerRow) headerRow.classList.toggle('card-disabled', isSync);
+
+        if (isSync) {
+            if (browserThemeColors?.c1 && browserThemeColors?.c2) {
+                root.style.setProperty('--accent-1', browserThemeColors.c1);
+                root.style.setProperty('--accent-2', browserThemeColors.c2);
+                root.style.setProperty('--sc-c1', browserThemeColors.c1);
+                root.style.setProperty('--sc-c2', browserThemeColors.c2);
+            }
+        } else {
+            activateTheme(state.theme || DEFAULT_SETTINGS.theme, true);
+        }
+        updateDimensionPreview();
+    }
+
+    function syncPresetDropdowns() {
+        if (!gradientsData.length) return;
+        const findNameOrIndex = (nameKey, legacyIdxKey) => {
+            const nameVal = state[nameKey];
+            if (nameVal && gradientsData.some(g => g.name === nameVal)) return nameVal;
+            const idx = state[legacyIdxKey];
+            if (idx !== undefined && idx !== null && idx !== '' && gradientsData[idx]) {
+                return gradientsData[idx].name;
+            }
+            return '';
+        };
+        if (presetThumb) presetThumb.value = findNameOrIndex('advancedThumbGradientName', 'advancedThumbGradientIndex');
+        if (presetTrack) presetTrack.value = findNameOrIndex('advancedTrackGradientName', 'advancedTrackGradientIndex');
+    }
+
+    function syncUIFromState() {
+        toggleExtension.checked = state.extensionEnabled !== false;
+        updateStatus(toggleExtension.checked);
+
+        if (toggleAutoHide) toggleAutoHide.checked = Boolean(state.autoHide);
+
+        toggleText.checked = state.showText !== false;
+        customTextContainer.style.display = toggleText.checked ? 'flex' : 'none';
+        toggleTextInternal.checked = state.showTextInternal !== false;
+        customTextInput.value = state.scrollbarText ?? '';
+        textColorInput.value = state.textColor || '#ffffff';
+
+        toggleSync.checked = Boolean(state.syncBrowserTheme);
+        updateSyncUI(toggleSync.checked, state.browserThemeColors);
+
+        toggleAdvancedColors.checked = Boolean(state.advancedColorsEnabled);
+        updateAdvancedUI(toggleAdvancedColors.checked);
+        if (toggleGlassEffect) toggleGlassEffect.checked = Boolean(state.glassEffect);
+
+        trackColorInput.value = state.trackColor || '#141418';
+        trackColor2Input.value = state.trackColor2 || '#141418';
+        thumbColor1Input.value = state.thumbColor1 || '#a855f7';
+        thumbColor2Input.value = state.thumbColor2 || '#3b82f6';
+
+        const size = state.scrollbarSize ?? DEFAULT_SETTINGS.scrollbarSize;
+        const radius = state.scrollbarRadius ?? DEFAULT_SETTINGS.scrollbarRadius;
+        const internalSize = state.internalScrollbarSize ?? DEFAULT_SETTINGS.internalScrollbarSize;
+        const minSize = state.thumbMinSize ?? DEFAULT_SETTINGS.thumbMinSize;
+
+        scrollbarSizeInput.value = size;
+        sizeVal.textContent = `${size}px`;
+
+        if (enableHorizontalMain) enableHorizontalMain.checked = state.enableHorizontalMain !== false;
+
+        scrollbarRadiusInput.value = radius;
+        radiusVal.textContent = `${radius}px`;
+
+        separateInternalSize.checked = Boolean(state.separateInternalSize);
+        internalScrollbarSizeInput.value = internalSize;
+        internalSizeVal.textContent = `${internalSize}px`;
+
+        thumbMinSizeInput.value = minSize;
+        thumbMinVal.textContent = `${minSize}px`;
+
+        enableInternalScrollbars.checked = Boolean(state.enableInternalScrollbars);
+        updateInternalOptionsUI(enableInternalScrollbars.checked);
+
+        syncPresetDropdowns();
+        updateStyleCardsSelection();
+        updateEffectCardsSelection();
+        renderExcludedSites();
+        updateSiteBarUI();
+        updateDimensionPreview();
+    }
+
+    // ── Initial Load ────────────────────────────────────────────
+    const ALL_STORAGE_KEYS = [
+        ...Object.keys(DEFAULT_SETTINGS),
+        'animatedBgEnabled',
+        'advancedThumbGradientIndex',
+        'advancedTrackGradientIndex'
+    ];
+
+    renderStyleCards();
+    renderEffectCards();
+    detectCurrentTabHost();
+
+    chrome.storage.local.get(ALL_STORAGE_KEYS, (result) => {
+        state = {
+            ...DEFAULT_SETTINGS,
+            ...result,
+            scrollbarSize: result.scrollbarSize ?? DEFAULT_SETTINGS.scrollbarSize,
+            scrollbarRadius: result.scrollbarRadius ?? DEFAULT_SETTINGS.scrollbarRadius,
+            internalScrollbarSize: result.internalScrollbarSize ?? DEFAULT_SETTINGS.internalScrollbarSize,
+            thumbMinSize: result.thumbMinSize ?? DEFAULT_SETTINGS.thumbMinSize,
+            enableHorizontalMain: result.enableHorizontalMain !== false,
+            animatedSvgStyle: result.animatedSvgStyle || (result.animatedBgEnabled ? 'stripes' : 'none'),
+            excludedDomains: Array.isArray(result.excludedDomains) ? result.excludedDomains : []
+        };
+        syncUIFromState();
+    });
 
     // Load gradients.json
     fetch('../assets/gradients.json')
         .then(res => res.json())
         .then(data => {
             gradientsData = data;
-            data.forEach((grad, index) => {
+            data.forEach((grad) => {
                 const opt1 = document.createElement('option');
-                opt1.value = index;
+                opt1.value = grad.name;
                 opt1.textContent = grad.name;
                 presetThumb.appendChild(opt1);
 
                 const opt2 = document.createElement('option');
-                opt2.value = index;
+                opt2.value = grad.name;
                 opt2.textContent = grad.name;
                 presetTrack.appendChild(opt2);
             });
 
-            renderGradients();
+            renderGradients(gradientSearch?.value || '');
+            syncPresetDropdowns();
+            activateTheme(state.theme || DEFAULT_SETTINGS.theme, !toggleSync.checked);
+            updateDimensionPreview();
 
-            // Try to set selections after loading
-            chrome.storage.local.get(['advancedThumbGradientIndex', 'advancedTrackGradientIndex', 'theme'], (r) => {
-                if (r.advancedThumbGradientIndex !== undefined) presetThumb.value = r.advancedThumbGradientIndex;
-                if (r.advancedTrackGradientIndex !== undefined) presetTrack.value = r.advancedTrackGradientIndex;
-                if (r.theme !== undefined) {
-                    activeThemeName = r.theme;
-                    renderGradients();
-                    activateTheme(r.theme, !toggleSync.checked);
-                    setTimeout(() => {
-                        const activeEl = document.querySelector('.gradient-item.active');
-                        if (activeEl) activeEl.scrollIntoView({ block: 'nearest' });
-                    }, 100);
-                }
-            });
-        });
+            setTimeout(() => {
+                const activeEl = gradientGrid?.querySelector('.gradient-item.active');
+                if (activeEl) activeEl.scrollIntoView({ block: 'nearest' });
+            }, 80);
+        })
+        .catch(() => showToast('No se pudieron cargar los gradientes'));
 
-    // Load saved settings
-    chrome.storage.local.get(['extensionEnabled', 'showText', 'showTextInternal', 'scrollbarText', 'textColor', 'theme', 'syncBrowserTheme', 'browserThemeColors', 'advancedColorsEnabled', 'trackColor', 'trackColor2', 'thumbColor1', 'thumbColor2', 'scrollbarSize', 'scrollbarRadius', 'separateInternalSize', 'internalScrollbarSize', 'thumbMinSize', 'enableInternalScrollbars', 'animatedBgEnabled'], (result) => {
-        if (result.extensionEnabled !== undefined) {
-            toggleExtension.checked = result.extensionEnabled;
-            updateStatus(result.extensionEnabled);
-        }
-        
-        if (result.showText !== undefined) {
-            toggleText.checked = result.showText;
-            customTextContainer.style.display = result.showText ? 'flex' : 'none';
-        }
-        if (result.showTextInternal !== undefined) {
-            toggleTextInternal.checked = result.showTextInternal;
-        }
-
-        if (result.scrollbarText !== undefined) {
-            customTextInput.value = result.scrollbarText;
-        }
-
-        if (result.textColor !== undefined) {
-            textColorInput.value = result.textColor;
-        }
-
-        if (result.syncBrowserTheme !== undefined) {
-            toggleSync.checked = result.syncBrowserTheme;
-            updateSyncUI(result.syncBrowserTheme, result.browserThemeColors);
-        }
-        
-        // Always activate the theme visually if sync is off or browserThemeColors missing
-        if (result.theme) {
-            activateTheme(result.theme, !result.syncBrowserTheme); 
-        }
-
-        if (result.advancedColorsEnabled !== undefined) {
-            toggleAdvancedColors.checked = result.advancedColorsEnabled;
-            updateAdvancedUI(result.advancedColorsEnabled);
-        }
-        if (result.trackColor) trackColorInput.value = result.trackColor;
-        if (result.trackColor2) trackColor2Input.value = result.trackColor2;
-        if (result.thumbColor1) thumbColor1Input.value = result.thumbColor1;
-        if (result.thumbColor2) thumbColor2Input.value = result.thumbColor2;
-
-        if (result.scrollbarSize !== undefined) {
-            scrollbarSizeInput.value = result.scrollbarSize;
-            sizeVal.textContent = result.scrollbarSize + 'px';
-        }
-        if (result.scrollbarRadius !== undefined) {
-            scrollbarRadiusInput.value = result.scrollbarRadius;
-            radiusVal.textContent = result.scrollbarRadius + 'px';
-        }
-        if (result.separateInternalSize !== undefined) {
-            separateInternalSize.checked = result.separateInternalSize;
-        }
-        if (result.internalScrollbarSize !== undefined) {
-            internalScrollbarSizeInput.value = result.internalScrollbarSize;
-            internalSizeVal.textContent = result.internalScrollbarSize + 'px';
-        }
-        if (result.thumbMinSize !== undefined) {
-            thumbMinSizeInput.value = result.thumbMinSize;
-            thumbMinVal.textContent = result.thumbMinSize + 'px';
-        }
-
-        let enableInternals = false;
-        if (result.enableInternalScrollbars !== undefined) {
-            enableInternals = result.enableInternalScrollbars;
-        }
-        enableInternalScrollbars.checked = enableInternals;
-        updateInternalOptionsUI(enableInternals);
-    });
-
-    // ── Predefined Styles ─────────────────────────────────────────
-    const predefinedStyles = [
-        {
-            name: 'Minimalista',
-            icon: '📏',
-            desc: 'Fina y discreta',
-            settings: { scrollbarSize: 6, scrollbarRadius: 0, showText: false, thumbMinSize: 20 }
-        },
-        {
-            name: 'Mac OS',
-            icon: '🍎',
-            desc: 'Redondeada y clásica',
-            settings: { scrollbarSize: 10, scrollbarRadius: 5, showText: false, thumbMinSize: 40 }
-        },
-        {
-            name: 'Windows 11',
-            icon: '🪟',
-            desc: 'Estilo fluido',
-            settings: { scrollbarSize: 12, scrollbarRadius: 6, showText: false, thumbMinSize: 30 }
-        },
-        {
-            name: 'Aero Glass',
-            icon: '🧊',
-            desc: 'Efecto cristal de Win 7',
-            settings: { scrollbarSize: 15, scrollbarRadius: 5, showText: false, thumbMinSize: 45 }
-        },
-        {
-            name: 'Píldora',
-            icon: '💊',
-            desc: 'Gruesa y muy redonda',
-            settings: { scrollbarSize: 16, scrollbarRadius: 20, showText: false, thumbMinSize: 50 }
-        },
-        {
-            name: 'Retro',
-            icon: '🕹️',
-            desc: 'Cuadrada y ancha',
-            settings: { scrollbarSize: 18, scrollbarRadius: 0, showText: false, thumbMinSize: 30 }
-        },
-        {
-            name: 'DULCE',
-            icon: '🍭',
-            desc: 'Firma personalizada',
-            settings: { scrollbarSize: 24, scrollbarRadius: 12, showText: true, scrollbarText: 'DULCE', thumbMinSize: 80 }
-        }
-    ];
-
-    const stylesGrid = document.getElementById('styles-grid');
-    if (stylesGrid) {
-        predefinedStyles.forEach(style => {
-            const item = document.createElement('div');
-            item.className = 'style-item';
-            
-            const header = document.createElement('div');
-            header.className = 'style-item-header';
-            
-            const icon = document.createElement('span');
-            icon.className = 'style-item-icon';
-            icon.textContent = style.icon;
-            
-            const name = document.createElement('span');
-            name.className = 'style-item-name';
-            name.textContent = style.name;
-            
-            header.appendChild(icon);
-            header.appendChild(name);
-            
-            const desc = document.createElement('span');
-            desc.className = 'style-item-desc';
-            desc.textContent = style.desc;
-            
-            item.appendChild(header);
-            item.appendChild(desc);
-            
-            item.addEventListener('click', () => {
-                // Apply settings to storage
-                chrome.storage.local.set(style.settings, () => {
-                    // Update UI elements
-                    if (style.settings.scrollbarSize !== undefined && scrollbarSizeInput) {
-                        scrollbarSizeInput.value = style.settings.scrollbarSize;
-                        if (sizeVal) sizeVal.textContent = style.settings.scrollbarSize + 'px';
-                    }
-                    if (style.settings.scrollbarRadius !== undefined && scrollbarRadiusInput) {
-                        scrollbarRadiusInput.value = style.settings.scrollbarRadius;
-                        if (radiusVal) radiusVal.textContent = style.settings.scrollbarRadius + 'px';
-                    }
-                    if (style.settings.thumbMinSize !== undefined && thumbMinSizeInput) {
-                        thumbMinSizeInput.value = style.settings.thumbMinSize;
-                        if (thumbMinVal) thumbMinVal.textContent = style.settings.thumbMinSize + 'px';
-                    }
-                    if (style.settings.showText !== undefined && toggleText) {
-                        toggleText.checked = style.settings.showText;
-                        if (customTextContainer) {
-                            customTextContainer.style.display = style.settings.showText ? 'flex' : 'none';
-                        }
-                    }
-                    if (style.settings.scrollbarText !== undefined && customTextInput) {
-                        customTextInput.value = style.settings.scrollbarText;
-                    }
-                    
-                    updateDimensionPreview();
-                    
-                    // Visual feedback
-                    const originalBorder = item.style.borderColor;
-                    item.style.borderColor = 'var(--accent-1)';
-                    item.style.transform = 'scale(0.96)';
-                    setTimeout(() => {
-                        item.style.borderColor = originalBorder;
-                        item.style.transform = '';
-                    }, 150);
-                });
-            });
-            
-            stylesGrid.appendChild(item);
+    // ── Event Bindings ──────────────────────────────────────────
+    if (gradientSearch) {
+        gradientSearch.addEventListener('input', (e) => {
+            renderGradients(e.target.value);
         });
     }
 
-    // ── Animated Effects ──────────────────────────────────────────
-    const animatedEffects = [
-        { id: 'none', name: 'Ninguno', icon: '🚫', desc: 'Sin animación' },
-        { id: 'stripes', name: 'Franjas', icon: '💈', desc: 'Líneas diagonales' },
-        { id: 'waves', name: 'Ondas', icon: '🌊', desc: 'Movimiento fluido' },
-        { id: 'dots', name: 'Burbujas', icon: '🫧', desc: 'Puntos flotantes' },
-        { id: 'stars', name: 'Estrellas', icon: '✨', desc: 'Destellos mágicos' },
-        { id: 'pokemon', name: 'Pokémon', icon: '🔴', desc: 'Atrápalos ya' },
-        { id: 'wind', name: 'Viento', icon: '💨', desc: 'Ráfagas veloces' },
-        { id: 'air', name: 'Aire', icon: '☁️', desc: 'Nubes suaves' },
-        { id: 'fire', name: 'Fuego', icon: '🔥', desc: 'Llamas intensas' },
-        { id: 'electric', name: 'Rayo', icon: '⚡', desc: 'Alta tensión' },
-        { id: 'matrix', name: 'Matrix', icon: '💻', desc: 'Código binario' },
-        { id: 'hearts', name: 'Amor', icon: '💖', desc: 'Corazones' },
-        { id: 'snow', name: 'Nieve', icon: '❄️', desc: 'Copos cayendo' },
-        { id: 'leaves', name: 'Hojas', icon: '🍂', desc: 'Otoño' },
-        { id: 'honeycomb', name: 'Panal', icon: '🐝', desc: 'Hexágonos' },
-        { id: 'zigzag', name: 'ZigZag', icon: '〰️', desc: 'Líneas quebradas' },
-        { id: 'checkers', name: 'Ajedrez', icon: '🏁', desc: 'Cuadros moviéndose' },
-        { id: 'triangles', name: 'Geometría', icon: '📐', desc: 'Triángulos' },
-        { id: 'confetti', name: 'Confeti', icon: '🎉', desc: 'Fiesta' },
-        { id: 'dna', name: 'ADN', icon: '🧬', desc: 'Doble hélice' },
-        { id: 'radar', name: 'Radar', icon: '📡', desc: 'Barrido circular' },
-        { id: 'viborita', name: 'Viborita', icon: '🐍', desc: 'Serpiente clásica' }
-    ];
-
-    const effectsGrid = document.getElementById('effects-grid');
-    if (effectsGrid) {
-        animatedEffects.forEach(effect => {
-            const item = document.createElement('div');
-            item.className = 'style-item';
-            
-            const header = document.createElement('div');
-            header.className = 'style-item-header';
-            
-            const icon = document.createElement('span');
-            icon.className = 'style-item-icon';
-            icon.textContent = effect.icon;
-            
-            const name = document.createElement('span');
-            name.className = 'style-item-name';
-            name.textContent = effect.name;
-            
-            header.appendChild(icon);
-            header.appendChild(name);
-            
-            const desc = document.createElement('span');
-            desc.className = 'style-item-desc';
-            desc.textContent = effect.desc;
-            
-            item.appendChild(header);
-            item.appendChild(desc);
-            
-            // Set initial active state
-            chrome.storage.local.get(['animatedSvgStyle', 'animatedBgEnabled'], (res) => {
-                const currentStyle = res.animatedSvgStyle || (res.animatedBgEnabled ? 'stripes' : 'none');
-                if (currentStyle === effect.id) {
-                    item.style.borderColor = 'var(--accent-1)';
-                    item.style.background = 'rgba(168,85,247,0.1)';
-                }
-            });
-            
-            item.addEventListener('click', () => {
-                // Update active state in UI
-                Array.from(effectsGrid.children).forEach(child => {
-                    child.style.borderColor = 'var(--border-color)';
-                    child.style.background = 'rgba(255, 255, 255, 0.02)';
-                });
-                item.style.borderColor = 'var(--accent-1)';
-                item.style.background = 'rgba(168,85,247,0.1)';
-
-                // Save to storage
-                chrome.storage.local.set({ animatedSvgStyle: effect.id });
-                
-                // Visual feedback
-                item.style.transform = 'scale(0.96)';
-                setTimeout(() => {
-                    item.style.transform = '';
-                }, 150);
-            });
-            
-            effectsGrid.appendChild(item);
-        });
-    }
-
-    // Tab Switching
     tabBtns.forEach(btn => {
         btn.addEventListener('click', () => {
             tabBtns.forEach(b => b.classList.remove('active'));
             tabContents.forEach(c => c.classList.remove('active'));
-            
             btn.classList.add('active');
-            document.getElementById(`tab-${btn.dataset.tab}`).classList.add('active');
+            const target = document.getElementById(`tab-${btn.dataset.tab}`);
+            if (target) target.classList.add('active');
         });
     });
 
-    // Advanced Colors Toggle
-    toggleAdvancedColors.addEventListener('change', (e) => {
-        const isAdvanced = e.target.checked;
-        chrome.storage.local.set({ advancedColorsEnabled: isAdvanced });
-        updateAdvancedUI(isAdvanced);
-    });
-
-    function updateAdvancedUI(isAdvanced) {
-        if (isAdvanced) {
-            advancedColorsCard.style.opacity = '1';
-            advancedColorsCard.style.pointerEvents = 'auto';
-            advancedPresetsCard.style.opacity = '1';
-            advancedPresetsCard.style.pointerEvents = 'auto';
-        } else {
-            advancedColorsCard.style.opacity = '0.5';
-            advancedColorsCard.style.pointerEvents = 'none';
-            advancedPresetsCard.style.opacity = '0.5';
-            advancedPresetsCard.style.pointerEvents = 'none';
-        }
-    }
-
-    presetThumb.addEventListener('change', (e) => {
-        if (e.target.value === "") {
-            chrome.storage.local.remove(['advancedThumbGradientString', 'advancedThumbGradientIndex']);
-            return;
-        }
-        const grad = gradientsData[e.target.value];
-        const colorsStr = grad.colors.join(', ');
-        chrome.storage.local.set({ 
-            advancedThumbGradientString: colorsStr,
-            advancedThumbGradientIndex: e.target.value,
-            thumbColor1: grad.colors[0],
-            thumbColor2: grad.colors[grad.colors.length - 1]
-        });
-        thumbColor1Input.value = grad.colors[0];
-        thumbColor2Input.value = grad.colors[grad.colors.length - 1];
-    });
-
-    presetTrack.addEventListener('change', (e) => {
-        if (e.target.value === "") {
-            chrome.storage.local.remove(['advancedTrackGradientString', 'advancedTrackGradientIndex']);
-            return;
-        }
-        const grad = gradientsData[e.target.value];
-        const colorsStr = grad.colors.join(', ');
-        chrome.storage.local.set({ 
-            advancedTrackGradientString: colorsStr,
-            advancedTrackGradientIndex: e.target.value,
-            trackColor: grad.colors[0],
-            trackColor2: grad.colors[grad.colors.length - 1]
-        });
-        trackColorInput.value = grad.colors[0];
-        trackColor2Input.value = grad.colors[grad.colors.length - 1];
-    });
-
-    trackColorInput.addEventListener('input', (e) => {
-        chrome.storage.local.set({ trackColor: e.target.value });
-        chrome.storage.local.remove(['advancedTrackGradientString', 'advancedTrackGradientIndex']);
-        presetTrack.value = "";
-    });
-    trackColor2Input.addEventListener('input', (e) => {
-        chrome.storage.local.set({ trackColor2: e.target.value });
-        chrome.storage.local.remove(['advancedTrackGradientString', 'advancedTrackGradientIndex']);
-        presetTrack.value = "";
-    });
-    thumbColor1Input.addEventListener('input', (e) => {
-        chrome.storage.local.set({ thumbColor1: e.target.value });
-        chrome.storage.local.remove(['advancedThumbGradientString', 'advancedThumbGradientIndex']);
-        presetThumb.value = "";
-    });
-    thumbColor2Input.addEventListener('input', (e) => {
-        chrome.storage.local.set({ thumbColor2: e.target.value });
-        chrome.storage.local.remove(['advancedThumbGradientString', 'advancedThumbGradientIndex']);
-        presetThumb.value = "";
-    });
-
-    scrollbarSizeInput.addEventListener('input', (e) => {
-        sizeVal.textContent = e.target.value + 'px';
-        chrome.storage.local.set({ scrollbarSize: parseInt(e.target.value) });
-    });
-
-    enableInternalScrollbars.addEventListener('change', (e) => {
-        const isEnabled = e.target.checked;
-        chrome.storage.local.set({ enableInternalScrollbars: isEnabled });
-        updateInternalOptionsUI(isEnabled);
-    });
-
-    function updateInternalOptionsUI(enableInternals) {
-        if (enableInternals) {
-            separateInternalSizeOption.style.display = 'flex';
-            internalSizeContainer.style.display = separateInternalSize.checked ? 'flex' : 'none';
-        } else {
-            separateInternalSizeOption.style.display = 'none';
-            internalSizeContainer.style.display = 'none';
-        }
-    }
-
-    separateInternalSize.addEventListener('change', (e) => {
-        internalSizeContainer.style.display = e.target.checked ? 'flex' : 'none';
-        chrome.storage.local.set({ separateInternalSize: e.target.checked });
-    });
-
-    internalScrollbarSizeInput.addEventListener('input', (e) => {
-        internalSizeVal.textContent = e.target.value + 'px';
-        chrome.storage.local.set({ internalScrollbarSize: parseInt(e.target.value) });
-    });
-
-    scrollbarRadiusInput.addEventListener('input', (e) => {
-        radiusVal.textContent = e.target.value + 'px';
-        chrome.storage.local.set({ scrollbarRadius: parseInt(e.target.value) });
-    });
-
-    thumbMinSizeInput.addEventListener('input', (e) => {
-        thumbMinVal.textContent = e.target.value + 'px';
-        chrome.storage.local.set({ thumbMinSize: parseInt(e.target.value) });
-    });
-
-    // Toggle Extension
     toggleExtension.addEventListener('change', (e) => {
         const isEnabled = e.target.checked;
-        chrome.storage.local.set({ extensionEnabled: isEnabled });
+        saveImmediate({ extensionEnabled: isEnabled });
         updateStatus(isEnabled);
-        
-        // Notify content scripts or background script (if we implement dynamic injection later)
     });
 
-    // Toggle Text
+    if (toggleAutoHide) {
+        toggleAutoHide.addEventListener('change', (e) => {
+            saveImmediate({ autoHide: e.target.checked });
+        });
+    }
+
     toggleText.addEventListener('change', (e) => {
-        chrome.storage.local.set({ showText: e.target.checked });
-        customTextContainer.style.display = e.target.checked ? 'flex' : 'none';
+        const show = e.target.checked;
+        saveImmediate({ showText: show, activeStylePreset: '' });
+        customTextContainer.style.display = show ? 'flex' : 'none';
+        updateStyleCardsSelection();
+        updateDimensionPreview();
     });
 
     toggleTextInternal.addEventListener('change', (e) => {
-        chrome.storage.local.set({ showTextInternal: e.target.checked });
+        saveImmediate({ showTextInternal: e.target.checked });
     });
 
     customTextInput.addEventListener('input', (e) => {
-        chrome.storage.local.set({ scrollbarText: e.target.value });
+        saveDebounced({ scrollbarText: e.target.value, activeStylePreset: '' });
+        updateStyleCardsSelection();
+        updateDimensionPreview();
     });
 
     textColorInput.addEventListener('input', (e) => {
-        chrome.storage.local.set({ textColor: e.target.value });
+        saveDebounced({ textColor: e.target.value });
+        updateDimensionPreview();
     });
 
-    // Toggle Sync
     toggleSync.addEventListener('change', (e) => {
         const isSync = e.target.checked;
-        chrome.storage.local.set({ syncBrowserTheme: isSync });
+        saveImmediate({ syncBrowserTheme: isSync });
         chrome.storage.local.get(['browserThemeColors'], (result) => {
-            updateSyncUI(isSync, result.browserThemeColors);
+            state.browserThemeColors = result.browserThemeColors || null;
+            updateSyncUI(isSync, state.browserThemeColors);
         });
     });
 
-    // Escuchar si el background script actualiza los colores del tema de Firefox
-    chrome.storage.onChanged.addListener((changes, namespace) => {
-        if (namespace === 'local' && changes.browserThemeColors && toggleSync.checked) {
-            updateSyncUI(true, changes.browserThemeColors.newValue);
-        }
+    toggleAdvancedColors.addEventListener('change', (e) => {
+        const isAdvanced = e.target.checked;
+        saveImmediate({ advancedColorsEnabled: isAdvanced });
+        updateAdvancedUI(isAdvanced);
+        updateDimensionPreview();
     });
 
-    function activateTheme(themeName, applyVariables = true) {
-        activeThemeName = themeName;
-        if (activeThemeDisplay) activeThemeDisplay.textContent = themeName;
-
-        // Update active class on grid items
-        document.querySelectorAll('.gradient-item').forEach(el => {
-            if (el.title.toLowerCase() === themeName.toLowerCase()) {
-                el.classList.add('active');
-            } else {
-                el.classList.remove('active');
+    if (toggleGlassEffect) {
+        toggleGlassEffect.addEventListener('change', (e) => {
+            const checked = e.target.checked;
+            const patch = { glassEffect: checked, activeStylePreset: '' };
+            if (!checked && state.styleVariant === 'glass') {
+                patch.styleVariant = 'default';
             }
+            saveImmediate(patch);
+            updateStyleCardsSelection();
+            updateDimensionPreview();
         });
-
-        // Find color values
-        const grad = gradientsData.find(g => g.name.toLowerCase() === themeName.toLowerCase());
-        if (grad && grad.colors && grad.colors.length > 0) {
-            const c1 = grad.colors[0];
-            const c2 = grad.colors[grad.colors.length - 1];
-            if (applyVariables) {
-                root.style.setProperty('--accent-1', c1);
-                root.style.setProperty('--accent-2', c2);
-            }
-        }
     }
 
-    function updateSyncUI(isSync, browserThemeColors) {
-        const gridContainer = document.getElementById('gradient-grid');
-        const searchInput = document.getElementById('gradient-search');
-        const headerRow = document.querySelector('.gradient-header-row');
-        
-        if (isSync) {
-            if (gridContainer) {
-                gridContainer.style.opacity = '0.4';
-                gridContainer.style.pointerEvents = 'none';
-            }
-            if (headerRow) {
-                headerRow.style.opacity = '0.4';
-                headerRow.style.pointerEvents = 'none';
-            }
-            if (browserThemeColors && browserThemeColors.c1 && browserThemeColors.c2) {
-                root.style.setProperty('--accent-1', browserThemeColors.c1);
-                root.style.setProperty('--accent-2', browserThemeColors.c2);
-            }
-        } else {
-            if (gridContainer) {
-                gridContainer.style.opacity = '1';
-                gridContainer.style.pointerEvents = 'auto';
-            }
-            if (headerRow) {
-                headerRow.style.opacity = '1';
-                headerRow.style.pointerEvents = 'auto';
-            }
-            // Restore active theme colors
-            const grad = gradientsData.find(g => g.name.toLowerCase() === activeThemeName.toLowerCase());
-            if (grad && grad.colors && grad.colors.length > 0) {
-                root.style.setProperty('--accent-1', grad.colors[0]);
-                root.style.setProperty('--accent-2', grad.colors[grad.colors.length - 1]);
-            }
-        }
+    if (clearStyleVariantBtn) {
+        clearStyleVariantBtn.addEventListener('click', () => {
+            saveImmediate({ styleVariant: 'default', activeStylePreset: '', glassEffect: false });
+            syncUIFromState();
+            showToast('Acabado estándar aplicado');
+        });
     }
 
-    function updateStatus(isEnabled) {
-        if (isEnabled) {
-            statusMessage.textContent = 'Activo';
-            statusMessage.style.color = 'var(--accent-1)';
-            document.body.style.opacity = '1';
-        } else {
-            statusMessage.textContent = 'Inactivo';
-            statusMessage.style.color = 'var(--text-secondary)';
-            document.querySelector('.content').style.opacity = '0.5';
-            document.querySelector('.content').style.pointerEvents = 'none';
+    presetThumb.addEventListener('change', (e) => {
+        const name = e.target.value;
+        if (!name) {
+            removeStorageKeys(['advancedThumbGradientString', 'advancedThumbGradientName', 'advancedThumbGradientIndex']);
+            updateDimensionPreview();
+            return;
         }
-        
-        if (isEnabled) {
-            document.querySelector('.content').style.opacity = '1';
-            document.querySelector('.content').style.pointerEvents = 'auto';
+        const grad = gradientsData.find(g => g.name === name);
+        if (!grad) return;
+        const colorsStr = grad.colors.join(', ');
+        const c1 = grad.colors[0];
+        const c2 = grad.colors[grad.colors.length - 1];
+        saveImmediate({
+            advancedThumbGradientString: colorsStr,
+            advancedThumbGradientName: grad.name,
+            thumbColor1: c1,
+            thumbColor2: c2
+        });
+        thumbColor1Input.value = c1;
+        thumbColor2Input.value = c2;
+        updateDimensionPreview();
+    });
+
+    presetTrack.addEventListener('change', (e) => {
+        const name = e.target.value;
+        if (!name) {
+            removeStorageKeys(['advancedTrackGradientString', 'advancedTrackGradientName', 'advancedTrackGradientIndex']);
+            updateDimensionPreview();
+            return;
         }
+        const grad = gradientsData.find(g => g.name === name);
+        if (!grad) return;
+        const colorsStr = grad.colors.join(', ');
+        const c1 = grad.colors[0];
+        const c2 = grad.colors[grad.colors.length - 1];
+        saveImmediate({
+            advancedTrackGradientString: colorsStr,
+            advancedTrackGradientName: grad.name,
+            trackColor: c1,
+            trackColor2: c2
+        });
+        trackColorInput.value = c1;
+        trackColor2Input.value = c2;
+        updateDimensionPreview();
+    });
+
+    trackColorInput.addEventListener('input', (e) => {
+        saveDebounced({ trackColor: e.target.value });
+        removeStorageKeys(['advancedTrackGradientString', 'advancedTrackGradientName', 'advancedTrackGradientIndex']);
+        presetTrack.value = '';
+        updateDimensionPreview();
+    });
+
+    trackColor2Input.addEventListener('input', (e) => {
+        saveDebounced({ trackColor2: e.target.value });
+        removeStorageKeys(['advancedTrackGradientString', 'advancedTrackGradientName', 'advancedTrackGradientIndex']);
+        presetTrack.value = '';
+        updateDimensionPreview();
+    });
+
+    thumbColor1Input.addEventListener('input', (e) => {
+        saveDebounced({ thumbColor1: e.target.value });
+        removeStorageKeys(['advancedThumbGradientString', 'advancedThumbGradientName', 'advancedThumbGradientIndex']);
+        presetThumb.value = '';
+        updateDimensionPreview();
+    });
+
+    thumbColor2Input.addEventListener('input', (e) => {
+        saveDebounced({ thumbColor2: e.target.value });
+        removeStorageKeys(['advancedThumbGradientString', 'advancedThumbGradientName', 'advancedThumbGradientIndex']);
+        presetThumb.value = '';
+        updateDimensionPreview();
+    });
+
+    scrollbarSizeInput.addEventListener('input', (e) => {
+        const val = parseInt(e.target.value, 10);
+        sizeVal.textContent = `${val}px`;
+        saveDebounced({ scrollbarSize: val, activeStylePreset: '' });
+        updateStyleCardsSelection();
+        updateDimensionPreview();
+    });
+
+    if (enableHorizontalMain) {
+        enableHorizontalMain.addEventListener('change', (e) => {
+            saveImmediate({ enableHorizontalMain: e.target.checked });
+        });
     }
 
-    // Funcionalidad para abrir en una ventana flotante separada
-    const openWindowBtn = document.getElementById('open-window');
-    if (openWindowBtn) {
-        openWindowBtn.addEventListener('click', (e) => {
-            e.preventDefault();
-            chrome.windows.create({
-                url: 'popup.html',
-                type: 'popup',
-                width: 360,
-                height: 600
+    enableInternalScrollbars.addEventListener('change', (e) => {
+        const isEnabled = e.target.checked;
+        saveImmediate({ enableInternalScrollbars: isEnabled });
+        updateInternalOptionsUI(isEnabled);
+    });
+
+    separateInternalSize.addEventListener('change', (e) => {
+        const checked = e.target.checked;
+        internalSizeContainer.style.display = checked ? 'flex' : 'none';
+        saveImmediate({ separateInternalSize: checked });
+    });
+
+    internalScrollbarSizeInput.addEventListener('input', (e) => {
+        const val = parseInt(e.target.value, 10);
+        internalSizeVal.textContent = `${val}px`;
+        saveDebounced({ internalScrollbarSize: val });
+    });
+
+    scrollbarRadiusInput.addEventListener('input', (e) => {
+        const val = parseInt(e.target.value, 10);
+        radiusVal.textContent = `${val}px`;
+        saveDebounced({ scrollbarRadius: val, activeStylePreset: '' });
+        updateStyleCardsSelection();
+        updateDimensionPreview();
+    });
+
+    thumbMinSizeInput.addEventListener('input', (e) => {
+        const val = parseInt(e.target.value, 10);
+        thumbMinVal.textContent = `${val}px`;
+        saveDebounced({ thumbMinSize: val, activeStylePreset: '' });
+        updateStyleCardsSelection();
+    });
+
+    // ── Backup: Export / Import / Reset ─────────────────────────
+    if (exportConfigBtn) {
+        exportConfigBtn.addEventListener('click', () => {
+            const exportData = {};
+            for (const key of Object.keys(DEFAULT_SETTINGS)) {
+                if (key !== 'browserThemeColors') {
+                    exportData[key] = state[key];
+                }
+            }
+            const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'scrollbar-chroma-config.json';
+            a.click();
+            URL.revokeObjectURL(url);
+            showToast('Configuración exportada');
+        });
+    }
+
+    if (importConfigBtn && importConfigFile) {
+        importConfigBtn.addEventListener('click', () => {
+            importConfigFile.click();
+        });
+        importConfigFile.addEventListener('change', (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = () => {
+                try {
+                    const parsed = JSON.parse(String(reader.result));
+                    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                        throw new Error('Formato inválido');
+                    }
+                    const sanitized = {};
+                    for (const key of Object.keys(DEFAULT_SETTINGS)) {
+                        if (key !== 'browserThemeColors' && Object.prototype.hasOwnProperty.call(parsed, key)) {
+                            sanitized[key] = parsed[key];
+                        }
+                    }
+                    if (Object.keys(sanitized).length === 0) {
+                        throw new Error('Sin claves válidas');
+                    }
+                    saveImmediate(sanitized, () => {
+                        syncUIFromState();
+                        activateTheme(state.theme, !state.syncBrowserTheme);
+                        showToast('Configuración importada');
+                    });
+                } catch (_) {
+                    showToast('Archivo JSON inválido');
+                } finally {
+                    importConfigFile.value = '';
+                }
+            };
+            reader.readAsText(file);
+        });
+    }
+
+    if (resetConfigBtn) {
+        resetConfigBtn.addEventListener('click', () => {
+            if (!resetAwaitingConfirm) {
+                resetAwaitingConfirm = true;
+                resetConfigBtn.textContent = '¿Confirmar?';
+                resetConfigBtn.classList.add('confirm');
+                clearTimeout(resetConfirmTimer);
+                resetConfirmTimer = setTimeout(() => {
+                    resetAwaitingConfirm = false;
+                    resetConfigBtn.textContent = 'Restaurar';
+                    resetConfigBtn.classList.remove('confirm');
+                }, 3000);
+                return;
+            }
+
+            clearTimeout(resetConfirmTimer);
+            resetAwaitingConfirm = false;
+            resetConfigBtn.textContent = 'Restaurar';
+            resetConfigBtn.classList.remove('confirm');
+
+            const preservedBrowserTheme = state.browserThemeColors;
+            const cleanDefaults = { ...DEFAULT_SETTINGS, browserThemeColors: preservedBrowserTheme };
+            chrome.storage.local.clear(() => {
+                chrome.storage.local.set(cleanDefaults, () => {
+                    state = { ...cleanDefaults };
+                    syncUIFromState();
+                    activateTheme(state.theme, !state.syncBrowserTheme);
+                    showToast('Valores restaurados');
+                });
             });
         });
     }
 
-    // Funcionalidad para abrir en el panel lateral (Sidebar)
+    // Listen for live browserThemeColors updates from background.js
+    chrome.storage.onChanged.addListener((changes, namespace) => {
+        if (namespace === 'local' && changes.browserThemeColors) {
+            state.browserThemeColors = changes.browserThemeColors.newValue || null;
+            if (toggleSync.checked) {
+                updateSyncUI(true, state.browserThemeColors);
+            }
+        }
+    });
+
+    // ── Floating Window & Sidebar ───────────────────────────────
+    const openWindowBtn = document.getElementById('open-window');
+    if (openWindowBtn) {
+        openWindowBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            const popupUrl = chrome.runtime?.getURL
+                ? chrome.runtime.getURL('popup/popup.html')
+                : 'popup.html';
+            chrome.windows.create({
+                url: popupUrl,
+                type: 'popup',
+                width: 380,
+                height: 640
+            });
+        });
+    }
+
     const openSidebarBtn = document.getElementById('open-sidebar');
     if (openSidebarBtn) {
         openSidebarBtn.addEventListener('click', (e) => {
             e.preventDefault();
             if (typeof browser !== 'undefined' && browser.sidebarAction) {
                 browser.sidebarAction.open();
-                window.close(); // Cierra el popup original
+                window.close();
             } else {
-                alert('Esta función solo está disponible en navegadores compatibles (Firefox).');
+                showToast('Panel lateral disponible solo en Firefox');
             }
         });
     }
 
-    // Lightbox Modal para la imagen del tutorial
+    // ── Lightbox Modal ──────────────────────────────────────────
     const openLightbox = document.getElementById('open-lightbox');
     const lightboxModal = document.getElementById('lightbox-modal');
     const lightboxClose = document.querySelector('.lightbox-close');
 
     if (openLightbox && lightboxModal) {
-        openLightbox.addEventListener('click', () => {
-            lightboxModal.classList.add('active');
-        });
-
-        // Cerrar al hacer clic en la X
+        openLightbox.addEventListener('click', () => lightboxModal.classList.add('active'));
         if (lightboxClose) {
-            lightboxClose.addEventListener('click', () => {
-                lightboxModal.classList.remove('active');
-            });
+            lightboxClose.addEventListener('click', () => lightboxModal.classList.remove('active'));
         }
-
-        // Cerrar al hacer clic fuera de la imagen
         lightboxModal.addEventListener('click', (e) => {
-            if (e.target === lightboxModal) {
+            if (e.target === lightboxModal) lightboxModal.classList.remove('active');
+        });
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && lightboxModal.classList.contains('active')) {
                 lightboxModal.classList.remove('active');
             }
         });
