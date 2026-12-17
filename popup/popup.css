@@ -123,7 +123,7 @@ h1 span {
     justify-content: center;
     padding: 6px;
     border-radius: 8px;
-    transition: all 0.2s ease;
+    transition: color 0.2s ease, background-color 0.2s ease;
 }
 
 .icon-btn:hover {
@@ -167,7 +167,7 @@ h1 span {
     font-weight: 500;
     border-radius: 8px;
     cursor: pointer;
-    transition: all 0.2s ease;
+    transition: color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
     font-family: inherit;
     letter-spacing: 0.1px;
     white-space: nowrap;
@@ -514,7 +514,7 @@ input[type="color"]::-webkit-color-swatch {
     font-weight: 600;
     font-family: inherit;
     cursor: pointer;
-    transition: all 0.2s ease;
+    transition: color 0.2s ease, border-color 0.2s ease, background-color 0.2s ease;
 }
 
 .mini-reset-btn:hover {
@@ -655,13 +655,17 @@ input[type="color"]::-webkit-color-swatch {
     border-radius: 8px;
     padding: 6px 7px;
     cursor: pointer;
-    transition: all 0.2s ease;
+    transition: background 0.2s ease, border-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
     color: var(--text-primary);
     font-family: inherit;
     font-size: 11px;
     font-weight: 500;
     min-width: 0;
     user-select: none;
+}
+
+.gradient-item[hidden] {
+    display: none !important;
 }
 
 .gradient-item:hover {
@@ -1139,7 +1143,7 @@ footer {
     font-family: inherit;
     cursor: pointer;
     flex-shrink: 0;
-    transition: all 0.2s ease;
+    transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
 }
 
 .site-toggle-btn:hover {

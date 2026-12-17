@@ -74,7 +74,6 @@
             overflow: hidden;
             pointer-events: auto;
             touch-action: none;
-            will-change: transform;
             transition: transform 0.1s ease-out, filter 0.2s, border-radius 0.2s;
         }
         .${LABEL_CLASS} {
@@ -90,25 +89,39 @@
             line-height: 1;
         }
         :host(.sp-paused) .${THUMB_CLASS}::before,
-        :host(.sp-paused) .${THUMB_CLASS}::after {
+        :host(.sp-paused) .${THUMB_CLASS}::after,
+        .${TRACK_CLASS}.sp-autohide:not(.sp-active):not(:hover) .${THUMB_CLASS}::before,
+        .${TRACK_CLASS}.sp-autohide:not(.sp-active):not(:hover) .${THUMB_CLASS}::after {
             animation-play-state: paused !important;
         }
-        ${Presets ? Presets.STYLE_VARIANT_CSS : ''}
     `;
 
     let currentSettings = null;
+    let rawStorageState = {};
     let shadowHost = null;
     let shadowRoot = null;
     let shadowStyleEl = null;
     let currentInjectedEffect = null;
+    let currentInjectedVariant = null;
+    let currentInjectedGlass = null;
 
     let mainScrollbarY = null;
     let mainScrollbarX = null;
     const internalScrollbars = new Map(); // element -> CustomScrollbar[]
     const hiddenInternalElements = new Set();
+    const pendingMutationRoots = new Set();
+    const pendingScrollTargets = new Set();
 
     let bodyObserved = false;
     let docScrollBound = false;
+    let mainObserversBound = false;
+    let mainResizeObserver = null;
+    let mainScrollRaf = false;
+    let mainResizeRaf = false;
+    let domBodyListenerBound = false;
+    let internalObserverActive = false;
+    let pendingDocScrollAll = false;
+    let fullRescanPending = false;
 
     function isHostExcluded(host, excludedList) {
         if (!host || !Array.isArray(excludedList)) return false;
@@ -180,7 +193,7 @@
         return { thumbGrad, trackBg, c1, c2, width, radius, text, textColor };
     }
 
-    function ensureShadowRoot(svgStyle) {
+    function ensureShadowRoot(settings) {
         if (!shadowHost) {
             shadowHost = document.createElement('div');
             shadowHost.id = ROOT_ID;
@@ -193,11 +206,24 @@
             document.documentElement.appendChild(shadowHost);
         }
 
+        const svgStyle = settings?.animatedSvgStyle;
         const nextEffect = Presets ? Presets.resolveEffectId(svgStyle) : (svgStyle || 'none');
-        if (currentInjectedEffect !== nextEffect) {
+        const nextVariant = settings?.styleVariant || 'default';
+        const nextGlass = Boolean(settings?.glassEffect);
+
+        if (
+            currentInjectedEffect !== nextEffect ||
+            currentInjectedVariant !== nextVariant ||
+            currentInjectedGlass !== nextGlass
+        ) {
             currentInjectedEffect = nextEffect;
+            currentInjectedVariant = nextVariant;
+            currentInjectedGlass = nextGlass;
+            const variantCss = Presets?.buildVariantCss
+                ? Presets.buildVariantCss(nextVariant, nextGlass)
+                : (Presets?.STYLE_VARIANT_CSS || '');
             const effectCss = Presets ? Presets.buildEffectCss(nextEffect, `.${THUMB_CLASS}`) : '';
-            shadowStyleEl.textContent = BASE_SHADOW_CSS + effectCss;
+            shadowStyleEl.textContent = BASE_SHADOW_CSS + variantCss + effectCss;
         }
     }
 
@@ -208,6 +234,8 @@
             shadowRoot = null;
             shadowStyleEl = null;
             currentInjectedEffect = null;
+            currentInjectedVariant = null;
+            currentInjectedGlass = null;
         }
     }
 
@@ -253,6 +281,10 @@
             this.cachedRect = null;
             this._lastThumbSize = -1;
             this._lastTrackSize = -1;
+            this._lastOffset = NaN;
+            this._lastTop = '';
+            this._lastLeft = '';
+            this._lastDisplay = '';
 
             this._createDOM();
             this._applyStyles();
@@ -274,7 +306,7 @@
             this.thumb.appendChild(this.label);
             this.track.appendChild(this.thumb);
 
-            ensureShadowRoot(this.settings.animatedSvgStyle);
+            ensureShadowRoot(this.settings);
             shadowRoot.appendChild(this.track);
         }
 
@@ -342,6 +374,12 @@
             if (this.axis === 'y') {
                 this.track.style.width = `${width}px`;
                 this.track.style.height = '';
+                if (this.isMain) {
+                    this.track.style.top = '0px';
+                    this.track.style.right = '0px';
+                    this.track.style.left = '';
+                    this.track.style.bottom = '';
+                }
                 this.thumb.style.width = '100%';
                 this.thumb.style.left = '0';
                 this.thumb.style.top = '0';
@@ -359,6 +397,12 @@
             } else {
                 this.track.style.height = `${width}px`;
                 this.track.style.width = '';
+                if (this.isMain) {
+                    this.track.style.bottom = '0px';
+                    this.track.style.left = '0px';
+                    this.track.style.top = '';
+                    this.track.style.right = '';
+                }
                 this.thumb.style.height = '100%';
                 this.thumb.style.top = '0';
                 this.thumb.style.left = '0';
@@ -378,6 +422,9 @@
             this.label.textContent = text;
             this._lastThumbSize = -1;
             this._lastTrackSize = -1;
+            this._lastOffset = NaN;
+            this._lastTop = '';
+            this._lastLeft = '';
         }
 
         _hasSiblingAxisVisible() {
@@ -466,7 +513,10 @@
 
         _update() {
             if (!this.isMain && (!this.target || !this.target.isConnected)) {
-                this.track.style.display = 'none';
+                if (this._lastDisplay !== 'none') {
+                    this.track.style.display = 'none';
+                    this._lastDisplay = 'none';
+                }
                 return;
             }
 
@@ -475,23 +525,14 @@
             const trackSize = this._getEffectiveTrackSize();
 
             if (total <= client + 2 || trackSize <= 0) {
-                if (this.track.style.display !== 'none') this.track.style.display = 'none';
+                if (this._lastDisplay !== 'none') {
+                    this.track.style.display = 'none';
+                    this._lastDisplay = 'none';
+                }
                 return;
             }
 
-            if (this.isMain) {
-                if (this.axis === 'y') {
-                    this.track.style.top = '0px';
-                    this.track.style.right = '0px';
-                    this.track.style.left = '';
-                    this.track.style.bottom = '';
-                } else {
-                    this.track.style.bottom = '0px';
-                    this.track.style.left = '0px';
-                    this.track.style.top = '';
-                    this.track.style.right = '';
-                }
-            } else {
+            if (!this.isMain) {
                 const rect = this.cachedRect || this.target.getBoundingClientRect();
                 const offscreen =
                     rect.width <= 0 ||
@@ -502,22 +543,31 @@
                     rect.left >= window.innerWidth;
 
                 if (offscreen) {
-                    if (this.track.style.display !== 'none') this.track.style.display = 'none';
+                    if (this._lastDisplay !== 'none') {
+                        this.track.style.display = 'none';
+                        this._lastDisplay = 'none';
+                    }
                     return;
                 }
 
                 const w = this._getTrackWidth();
+                const nextTop = this.axis === 'y' ? `${rect.top}px` : `${Math.max(0, rect.bottom - w)}px`;
+                const nextLeft = this.axis === 'y' ? `${Math.max(0, rect.right - w)}px` : `${rect.left}px`;
 
-                if (this.axis === 'y') {
-                    this.track.style.top = `${rect.top}px`;
-                    this.track.style.left = `${Math.max(0, rect.right - w)}px`;
-                } else {
-                    this.track.style.top = `${Math.max(0, rect.bottom - w)}px`;
-                    this.track.style.left = `${rect.left}px`;
+                if (this._lastTop !== nextTop) {
+                    this.track.style.top = nextTop;
+                    this._lastTop = nextTop;
+                }
+                if (this._lastLeft !== nextLeft) {
+                    this.track.style.left = nextLeft;
+                    this._lastLeft = nextLeft;
                 }
             }
 
-            if (this.track.style.display !== 'block') this.track.style.display = 'block';
+            if (this._lastDisplay !== 'block') {
+                this.track.style.display = 'block';
+                this._lastDisplay = 'block';
+            }
 
             const pos = this._getScrollPos();
             const minThumb = this.settings.thumbMinSize ?? 40;
@@ -555,68 +605,51 @@
                 }
             }
 
-            this.thumb.style.transform = this.axis === 'y'
-                ? `translate3d(0, ${offset}px, 0)`
-                : `translate3d(${offset}px, 0, 0)`;
+            if (this._lastOffset !== offset) {
+                this._lastOffset = offset;
+                this.thumb.style.transform = this.axis === 'y'
+                    ? `translate3d(0, ${offset}px, 0)`
+                    : `translate3d(${offset}px, 0, 0)`;
+            }
         }
 
         _cancelClickAnimation() {
             if (this.clickAnimRaf !== null) {
                 cancelAnimationFrame(this.clickAnimRaf);
                 this.clickAnimRaf = null;
+                if (!this.dragging) this.thumb.style.willChange = '';
             }
         }
 
         _bindEvents() {
-            let scrollTicking = false;
-            this._onScroll = () => {
-                this._wakeAutoHide();
-                if (!scrollTicking) {
-                    scrollTicking = true;
-                    requestAnimationFrame(() => {
-                        scrollTicking = false;
-                        if (!this.isMain) this._updateCache();
-                        this._update();
-                    });
-                }
-            };
+            if (!this.isMain) {
+                let scrollTicking = false;
+                this._onScroll = () => {
+                    this._wakeAutoHide();
+                    if (!scrollTicking) {
+                        scrollTicking = true;
+                        requestAnimationFrame(() => {
+                            scrollTicking = false;
+                            this._updateCache();
+                            this._update();
+                        });
+                    }
+                };
 
-            let resizeTicking = false;
-            this._onResize = () => {
-                if (!resizeTicking) {
-                    resizeTicking = true;
-                    requestAnimationFrame(() => {
-                        resizeTicking = false;
-                        this._updateCache();
-                        this._update();
-                    });
-                }
-            };
+                this._onWheelOrTouch = () => {
+                    this._cancelClickAnimation();
+                    this._wakeAutoHide();
+                };
 
-            this._onWheelOrTouch = () => {
-                this._cancelClickAnimation();
-                this._wakeAutoHide();
-            };
-
-            this.ro = new ResizeObserver(() => {
-                this._updateCache();
-                this._update();
-            });
-
-            if (this.isMain) {
-                this.ro.observe(document.documentElement);
-                if (document.body) {
-                    this.ro.observe(document.body);
-                    bodyObserved = true;
-                }
-                window.addEventListener('scroll', this._onScroll, { passive: true });
-                window.addEventListener('resize', this._onResize, { passive: true });
-                window.addEventListener('wheel', this._onWheelOrTouch, { passive: true });
-                window.addEventListener('touchstart', this._onWheelOrTouch, { passive: true });
-            } else {
+                this.ro = new ResizeObserver(() => {
+                    this._updateCache();
+                    this._update();
+                });
                 this.ro.observe(this.target);
                 this.target.addEventListener('scroll', this._onScroll, { passive: true });
                 this.target.addEventListener('wheel', this._onWheelOrTouch, { passive: true });
+            } else {
+                this.ro = null;
             }
 
             // Pointer Events for dragging (mouse + touch + pen + out-of-window capture)
@@ -652,6 +685,7 @@
                 this.activePointerId = null;
                 this.thumb.style.cursor = 'grab';
                 this.thumb.style.filter = '';
+                this.thumb.style.willChange = '';
                 this.thumb.style.transition = 'transform 0.1s ease-out, filter 0.2s, border-radius 0.2s';
                 document.removeEventListener('pointermove', this._onPointerMove);
                 document.removeEventListener('pointerup', this._onPointerUp);
@@ -672,6 +706,7 @@
 
                 this.thumb.style.cursor = 'grabbing';
                 this.thumb.style.filter = 'brightness(0.85)';
+                this.thumb.style.willChange = 'transform';
                 this.thumb.style.transition = 'filter 0.2s, border-radius 0.2s';
                 this._wakeAutoHide();
 
@@ -711,6 +746,7 @@
                 const distance = newPos - startPos;
                 const duration = Math.min(550, Math.max(180, Math.abs(distance) * 0.25));
                 let startTime = null;
+                this.thumb.style.willChange = 'transform';
 
                 const animateScroll = (currentTime) => {
                     if (startTime === null) startTime = currentTime;
@@ -724,6 +760,7 @@
                         this.clickAnimRaf = requestAnimationFrame(animateScroll);
                     } else {
                         this.clickAnimRaf = null;
+                        if (!this.dragging) this.thumb.style.willChange = '';
                     }
                 };
 
@@ -742,7 +779,7 @@
 
         refresh(settings) {
             this.settings = settings;
-            ensureShadowRoot(settings.animatedSvgStyle);
+            ensureShadowRoot(settings);
             this._applyStyles();
             this._updateCache();
             this._update();
@@ -751,14 +788,10 @@
         destroy() {
             this._cancelClickAnimation();
             clearTimeout(this.idleTimer);
+            this.thumb.style.willChange = '';
             if (this.track.parentNode) this.track.parentNode.removeChild(this.track);
 
-            if (this.isMain) {
-                window.removeEventListener('scroll', this._onScroll);
-                window.removeEventListener('resize', this._onResize);
-                window.removeEventListener('wheel', this._onWheelOrTouch);
-                window.removeEventListener('touchstart', this._onWheelOrTouch);
-            } else if (this.target) {
+            if (!this.isMain && this.target) {
                 this.target.removeEventListener('scroll', this._onScroll);
                 this.target.removeEventListener('wheel', this._onWheelOrTouch);
             }
@@ -766,14 +799,108 @@
             document.removeEventListener('pointermove', this._onPointerMove);
             document.removeEventListener('pointerup', this._onPointerUp);
             document.removeEventListener('pointercancel', this._onPointerUp);
-            if (this.ro) this.ro.disconnect();
+            if (this.ro) {
+                this.ro.disconnect();
+                this.ro = null;
+            }
         }
     }
 
+    // ── Shared Main Page Observers (Y + X combined) ─────────────
+    function onMainScroll() {
+        if (mainScrollbarY) mainScrollbarY._wakeAutoHide();
+        if (mainScrollbarX) mainScrollbarX._wakeAutoHide();
+        if (mainScrollRaf) return;
+        mainScrollRaf = true;
+        requestAnimationFrame(() => {
+            mainScrollRaf = false;
+            if (mainScrollbarY) mainScrollbarY._update();
+            if (mainScrollbarX) mainScrollbarX._update();
+        });
+    }
+
+    function scheduleMainUpdate() {
+        if (mainResizeRaf) return;
+        mainResizeRaf = true;
+        requestAnimationFrame(() => {
+            mainResizeRaf = false;
+            if (!bodyObserved && document.body && mainResizeObserver) {
+                mainResizeObserver.observe(document.body);
+                bodyObserved = true;
+            }
+            if (mainScrollbarY) mainScrollbarY._updateCache();
+            if (mainScrollbarX) mainScrollbarX._updateCache();
+            if (mainScrollbarY) mainScrollbarY._update();
+            if (mainScrollbarX) mainScrollbarX._update();
+        });
+    }
+
+    function onMainWheelOrTouch() {
+        if (mainScrollbarY) {
+            mainScrollbarY._cancelClickAnimation();
+            mainScrollbarY._wakeAutoHide();
+        }
+        if (mainScrollbarX) {
+            mainScrollbarX._cancelClickAnimation();
+            mainScrollbarX._wakeAutoHide();
+        }
+    }
+
+    function onDomContentLoaded() {
+        domBodyListenerBound = false;
+        scheduleMainUpdate();
+    }
+
+    function attachMainObservers() {
+        if (mainObserversBound) return;
+        mainObserversBound = true;
+
+        mainResizeObserver = new ResizeObserver(scheduleMainUpdate);
+        if (document.documentElement) mainResizeObserver.observe(document.documentElement);
+        if (document.body) {
+            mainResizeObserver.observe(document.body);
+            bodyObserved = true;
+        } else if (!domBodyListenerBound) {
+            domBodyListenerBound = true;
+            document.addEventListener('DOMContentLoaded', onDomContentLoaded, { once: true });
+        }
+
+        window.addEventListener('scroll', onMainScroll, { passive: true });
+        window.addEventListener('resize', scheduleMainUpdate, { passive: true });
+        window.addEventListener('wheel', onMainWheelOrTouch, { passive: true });
+        window.addEventListener('touchstart', onMainWheelOrTouch, { passive: true });
+    }
+
+    function detachMainObservers() {
+        if (!mainObserversBound) return;
+        mainObserversBound = false;
+
+        if (mainResizeObserver) {
+            mainResizeObserver.disconnect();
+            mainResizeObserver = null;
+        }
+        if (domBodyListenerBound) {
+            document.removeEventListener('DOMContentLoaded', onDomContentLoaded);
+            domBodyListenerBound = false;
+        }
+        window.removeEventListener('scroll', onMainScroll);
+        window.removeEventListener('resize', scheduleMainUpdate);
+        window.removeEventListener('wheel', onMainWheelOrTouch);
+        window.removeEventListener('touchstart', onMainWheelOrTouch);
+        mainScrollRaf = false;
+        mainResizeRaf = false;
+        bodyObserved = false;
+    }
+
     // ── Detect scrollable axes for internal elements ────────────
+    const INTERNAL_SELECTOR = 'div, section, article, aside, main, nav, ul, ol, pre, textarea, form, blockquote';
+    const INTERNAL_TAGS = new Set(['DIV', 'SECTION', 'ARTICLE', 'ASIDE', 'MAIN', 'NAV', 'UL', 'OL', 'PRE', 'TEXTAREA', 'FORM', 'BLOCKQUOTE']);
+
     function getScrollAxes(el) {
         if (!el || el === document.documentElement || el === document.body || el.id === ROOT_ID) return null;
         if (el.getRootNode() === shadowRoot) return null;
+        if (el.clientHeight === 0 && el.clientWidth === 0) return null;
+        if (el.scrollHeight <= el.clientHeight + 2 && el.scrollWidth <= el.clientWidth + 2) return null;
 
         const s = getComputedStyle(el);
         const types = ['auto', 'scroll', 'overlay'];
@@ -800,7 +927,7 @@
         });
     }
 
-    function scanInternals(settings) {
+    function scanInternals(settings, roots = null) {
         // Prune disconnected elements first
         for (const [el, instances] of internalScrollbars) {
             if (!el.isConnected) {
@@ -810,10 +937,32 @@
             }
         }
 
-        const selector = 'div, section, article, aside, main, nav, ul, ol, pre, textarea, form, blockquote';
-        document.querySelectorAll(selector).forEach(el => {
-            if (!internalScrollbars.has(el) && getScrollAxes(el)) {
-                attachInternal(el, settings);
+        if (!roots) {
+            document.querySelectorAll(INTERNAL_SELECTOR).forEach(el => {
+                if (!internalScrollbars.has(el) && getScrollAxes(el)) {
+                    attachInternal(el, settings);
+                }
+            });
+            return;
+        }
+
+        const visited = new Set();
+        roots.forEach(root => {
+            if (!root || !root.isConnected || root.id === ROOT_ID || root.getRootNode() === shadowRoot) return;
+            if (!visited.has(root) && INTERNAL_TAGS.has(root.tagName)) {
+                visited.add(root);
+                if (!internalScrollbars.has(root) && getScrollAxes(root)) {
+                    attachInternal(root, settings);
+                }
+            }
+            if (typeof root.querySelectorAll === 'function') {
+                root.querySelectorAll(INTERNAL_SELECTOR).forEach(el => {
+                    if (visited.has(el)) return;
+                    visited.add(el);
+                    if (!internalScrollbars.has(el) && getScrollAxes(el)) {
+                        attachInternal(el, settings);
+                    }
+                });
             }
         });
     }
@@ -829,15 +978,42 @@
             el.classList.remove('sp-hide-scroll');
         }
         hiddenInternalElements.clear();
+        pendingMutationRoots.clear();
+        pendingScrollTargets.clear();
+        pendingDocScrollAll = false;
+        fullRescanPending = false;
     }
 
-    // Keep internal overlay tracks glued when page or any ancestor container scrolls
+    // Keep internal overlay tracks glued when page or an ancestor container scrolls
     let internalSyncRaf = null;
-    function onAnyDocumentScroll() {
-        if (!currentSettings?.enableInternalScrollbars || internalSyncRaf !== null) return;
+    function onAnyDocumentScroll(e) {
+        if (!currentSettings?.enableInternalScrollbars || internalScrollbars.size === 0) return;
+        const target = e.target;
+        if (!target || target === document || target === document.documentElement || target === document.body) {
+            pendingDocScrollAll = true;
+        } else {
+            pendingScrollTargets.add(target);
+        }
+        if (internalSyncRaf !== null) return;
         internalSyncRaf = requestAnimationFrame(() => {
             internalSyncRaf = null;
-            for (const [, instances] of internalScrollbars) {
+            const updateAll = pendingDocScrollAll;
+            const targets = updateAll ? null : Array.from(pendingScrollTargets);
+            pendingDocScrollAll = false;
+            pendingScrollTargets.clear();
+
+            for (const [el, instances] of internalScrollbars) {
+                if (!updateAll) {
+                    let affected = false;
+                    for (let i = 0; i < targets.length; i++) {
+                        const t = targets[i];
+                        if (t !== el && typeof t.contains === 'function' && t.contains(el)) {
+                            affected = true;
+                            break;
+                        }
+                    }
+                    if (!affected) continue;
+                }
                 for (const sb of instances) {
                     sb._updateCache();
                     sb._update();
@@ -847,10 +1023,30 @@
     }
 
     // ── Enable / Disable ────────────────────────────────────────
+    let scanTimeout = null;
+    function stopInternalObserver() {
+        if (internalObserverActive) {
+            observer.disconnect();
+            internalObserverActive = false;
+        }
+        clearTimeout(scanTimeout);
+        scanTimeout = null;
+        pendingMutationRoots.clear();
+        fullRescanPending = false;
+    }
+
+    function startInternalObserver() {
+        if (!internalObserverActive && document.documentElement) {
+            observer.observe(document.documentElement, { childList: true, subtree: true });
+            internalObserverActive = true;
+        }
+    }
+
     function enable(settings) {
         if (!document.documentElement) return;
         injectGlobalStyle();
-        ensureShadowRoot(settings.animatedSvgStyle);
+        ensureShadowRoot(settings);
+        attachMainObservers();
 
         if (!mainScrollbarY) {
             mainScrollbarY = new CustomScrollbar(window, settings, true, 'y');
@@ -873,15 +1069,20 @@
         }
 
         if (settings.enableInternalScrollbars) {
+            const wasActive = docScrollBound;
             if (!docScrollBound) {
                 document.addEventListener('scroll', onAnyDocumentScroll, { passive: true, capture: true });
                 docScrollBound = true;
             }
+            startInternalObserver();
             for (const [, instances] of internalScrollbars) {
                 for (const sb of instances) sb.refresh(settings);
             }
-            scanInternals(settings);
+            if (!wasActive || internalScrollbars.size === 0) {
+                scanInternals(settings);
+            }
         } else {
+            stopInternalObserver();
             if (docScrollBound) {
                 document.removeEventListener('scroll', onAnyDocumentScroll, { capture: true });
                 docScrollBound = false;
@@ -891,6 +1092,8 @@
     }
 
     function disable() {
+        stopInternalObserver();
+        detachMainObservers();
         removeGlobalStyle();
         if (mainScrollbarY) { mainScrollbarY.destroy(); mainScrollbarY = null; }
         if (mainScrollbarX) { mainScrollbarX.destroy(); mainScrollbarX = null; }
@@ -900,60 +1103,75 @@
         }
         destroyAllInternals();
         removeShadowRoot();
-        bodyObserved = false;
     }
 
-    // ── Observers ───────────────────────────────────────────────
-    let scanTimeout = null;
-    function debouncedScan(settings) {
-        clearTimeout(scanTimeout);
+    // ── Observers (only active when internal scrollbars are enabled) ──
+    function scheduleIncrementalScan() {
+        if (scanTimeout !== null) return;
         scanTimeout = setTimeout(() => {
-            if (settings.enableInternalScrollbars && settings.extensionEnabled) {
-                scanInternals(settings);
+            scanTimeout = null;
+            if (!currentSettings?.enableInternalScrollbars || !currentSettings.extensionEnabled) {
+                pendingMutationRoots.clear();
+                fullRescanPending = false;
+                return;
+            }
+            if (fullRescanPending) {
+                fullRescanPending = false;
+                pendingMutationRoots.clear();
+                scanInternals(currentSettings);
+                return;
+            }
+            if (pendingMutationRoots.size > 0) {
+                const roots = Array.from(pendingMutationRoots);
+                pendingMutationRoots.clear();
+                scanInternals(currentSettings, roots);
             }
         }, 450);
     }
 
-    let updateRequested = false;
-    function requestSmoothUpdate(settings) {
-        if (updateRequested) return;
-        updateRequested = true;
-        requestAnimationFrame(() => {
-            updateRequested = false;
-            if (!bodyObserved && document.body && mainScrollbarY?.ro) {
-                mainScrollbarY.ro.observe(document.body);
-                if (mainScrollbarX?.ro) mainScrollbarX.ro.observe(document.body);
-                bodyObserved = true;
+    const observer = new MutationObserver((mutations) => {
+        if (!currentSettings || !currentSettings.extensionEnabled || !currentSettings.enableInternalScrollbars) return;
+        if (isHostExcluded(window.location.hostname, currentSettings.excludedDomains)) return;
+
+        let queued = false;
+        for (let i = 0; i < mutations.length; i++) {
+            const m = mutations[i];
+            if (m.target === shadowHost || (shadowHost && shadowHost.contains(m.target))) continue;
+
+            if (m.target && m.target.nodeType === 1) {
+                let ancestor = m.target;
+                let depth = 0;
+                while (ancestor && ancestor !== document.documentElement && ancestor !== document.body && depth < 4) {
+                    if (INTERNAL_TAGS.has(ancestor.tagName) && !internalScrollbars.has(ancestor)) {
+                        pendingMutationRoots.add(ancestor);
+                        queued = true;
+                    }
+                    ancestor = ancestor.parentElement;
+                    depth++;
+                }
             }
-            if (mainScrollbarY) mainScrollbarY._updateCache();
-            if (mainScrollbarX) mainScrollbarX._updateCache();
-            if (mainScrollbarY) mainScrollbarY._update();
-            if (mainScrollbarX) mainScrollbarX._update();
-            if (settings.enableInternalScrollbars) {
-                for (const [, instances] of internalScrollbars) {
-                    for (const sb of instances) {
-                        sb._updateCache();
-                        sb._update();
+
+            if (m.addedNodes && m.addedNodes.length) {
+                for (let j = 0; j < m.addedNodes.length; j++) {
+                    const node = m.addedNodes[j];
+                    if (node.nodeType === 1 && node.id !== ROOT_ID) {
+                        pendingMutationRoots.add(node);
+                        queued = true;
                     }
                 }
             }
-        });
-    }
 
-    const observer = new MutationObserver((mutations) => {
-        if (!currentSettings || !currentSettings.extensionEnabled) return;
-        if (isHostExcluded(window.location.hostname, currentSettings.excludedDomains)) return;
+            if (pendingMutationRoots.size > 150) {
+                fullRescanPending = true;
+                pendingMutationRoots.clear();
+                break;
+            }
+        }
 
-        // Ignore mutations inside our own shadow root host
-        const allOurs = mutations.every(m => m.target === shadowHost || (shadowHost && shadowHost.contains(m.target)));
-        if (allOurs) return;
-
-        debouncedScan(currentSettings);
-        requestSmoothUpdate(currentSettings);
+        if (queued || fullRescanPending) {
+            scheduleIncrementalScan();
+        }
     });
-    if (document.documentElement) {
-        observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
-    }
 
     document.addEventListener('visibilitychange', () => {
         if (shadowHost) {
@@ -1015,6 +1233,8 @@
         'animatedSvgStyle', 'animatedBgEnabled', 'styleVariant', 'excludedDomains'
     ];
 
+    const STORAGE_KEYS_SET = new Set(STORAGE_KEYS);
+
     // ── Messaging (for popup host detection) ────────────────────
     if (chrome.runtime?.onMessage) {
         chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -1026,13 +1246,24 @@
 
     // ── Init & Live Update ──────────────────────────────────────
     chrome.storage.local.get(STORAGE_KEYS, (result) => {
-        applySettings(buildSettings(result));
+        rawStorageState = { ...(result || {}) };
+        applySettings(buildSettings(rawStorageState));
     });
 
     chrome.storage.onChanged.addListener((changes, ns) => {
         if (ns !== 'local') return;
-        chrome.storage.local.get(STORAGE_KEYS, (result) => {
-            applySettings(buildSettings(result));
-        });
+        let relevant = false;
+        for (const key of Object.keys(changes)) {
+            if (!STORAGE_KEYS_SET.has(key)) continue;
+            relevant = true;
+            if (changes[key].newValue === undefined) {
+                delete rawStorageState[key];
+            } else {
+                rawStorageState[key] = changes[key].newValue;
+            }
+        }
+        if (relevant) {
+            applySettings(buildSettings(rawStorageState));
+        }
     });
 })();

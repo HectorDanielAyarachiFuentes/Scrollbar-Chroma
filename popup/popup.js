@@ -50,7 +50,14 @@ document.addEventListener('DOMContentLoaded', () => {
         styleEl.textContent = css;
         document.head.appendChild(styleEl);
     }
-    injectPreviewPresetStyles();
+
+    function ensureStylesTabRendered() {
+        if (stylesRendered || !Presets) return;
+        stylesRendered = true;
+        injectPreviewPresetStyles();
+        renderStyleCards();
+        renderEffectCards();
+    }
 
     // ── Element references ──────────────────────────────────────
     const versionBadge = document.getElementById('version-badge');
@@ -124,11 +131,15 @@ document.addEventListener('DOMContentLoaded', () => {
     const toastEl = document.getElementById('toast');
 
     let gradientsData = [];
+    let gradientItems = [];
+    let stylesRendered = false;
+    let advancedSelectsPopulated = false;
     let state = { ...DEFAULT_SETTINGS };
     let currentTabHost = null;
     let toastTimer = null;
     let resetConfirmTimer = null;
     let resetAwaitingConfirm = false;
+    let searchTimer = null;
 
     // ── Manifest Version Badge ──────────────────────────────────
     try {
@@ -317,7 +328,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function updateStyleCardsSelection() {
-        if (!stylesGrid) return;
+        if (!stylesRendered || !stylesGrid) return;
         stylesGrid.querySelectorAll('.style-item').forEach(el => {
             const isSelected = el.dataset.styleId === state.activeStylePreset
                 || (!state.activeStylePreset && el.dataset.styleId === state.styleVariant);
@@ -372,26 +383,27 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function updateEffectCardsSelection() {
-        if (!effectsGrid || !Presets) return;
+        if (!stylesRendered || !effectsGrid || !Presets) return;
         const currentEff = Presets.resolveEffectId(state.animatedSvgStyle);
         effectsGrid.querySelectorAll('.style-item').forEach(el => {
             el.classList.toggle('active', el.dataset.effectId === currentEff);
         });
     }
 
-    // ── Gradient Grid ───────────────────────────────────────────
-    function renderGradients(query = '') {
+    // ── Gradient Grid (built once, filtered via hidden) ─────────
+    function buildGradientGrid() {
         if (!gradientGrid) return;
         gradientGrid.innerHTML = '';
-        const lowerQuery = query.toLowerCase().trim();
+        gradientItems = [];
+        const frag = document.createDocumentFragment();
+        const activeThemeLower = (state.theme || '').toLowerCase();
 
         gradientsData.forEach((grad) => {
-            if (lowerQuery && !grad.name.toLowerCase().includes(lowerQuery)) return;
-
             const item = document.createElement('div');
             item.className = 'gradient-item';
             item.title = grad.name;
-            if (grad.name.toLowerCase() === (state.theme || '').toLowerCase()) {
+            const lowerName = grad.name.toLowerCase();
+            if (lowerName === activeThemeLower) {
                 item.classList.add('active');
                 if (activeThemeDisplay) activeThemeDisplay.textContent = grad.name;
             }
@@ -416,7 +428,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const wasAdvanced = Boolean(state.advancedColorsEnabled);
                 const wasSync = Boolean(state.syncBrowserTheme);
 
-                gradientGrid.querySelectorAll('.gradient-item').forEach(el => el.classList.remove('active'));
+                gradientItems.forEach(entry => entry.el.classList.remove('active'));
                 item.classList.add('active');
                 if (activeThemeDisplay) activeThemeDisplay.textContent = grad.name;
 
@@ -448,19 +460,30 @@ document.addEventListener('DOMContentLoaded', () => {
                     : `Tema "${grad.name}" aplicado`);
             });
 
-            gradientGrid.appendChild(item);
+            gradientItems.push({ el: item, lowerName });
+            frag.appendChild(item);
         });
+
+        gradientGrid.appendChild(frag);
+    }
+
+    function filterGradients(query = '') {
+        const lowerQuery = query.toLowerCase().trim();
+        for (let i = 0; i < gradientItems.length; i++) {
+            const entry = gradientItems[i];
+            entry.el.hidden = Boolean(lowerQuery && !entry.lowerName.includes(lowerQuery));
+        }
     }
 
     function activateTheme(themeName, applyVariables = true) {
         if (activeThemeDisplay) activeThemeDisplay.textContent = themeName;
-        if (gradientGrid) {
-            gradientGrid.querySelectorAll('.gradient-item').forEach(el => {
-                el.classList.toggle('active', el.title.toLowerCase() === themeName.toLowerCase());
-            });
+        const lowerTheme = themeName.toLowerCase();
+        for (let i = 0; i < gradientItems.length; i++) {
+            const entry = gradientItems[i];
+            entry.el.classList.toggle('active', entry.lowerName === lowerTheme);
         }
 
-        const grad = gradientsData.find(g => g.name.toLowerCase() === themeName.toLowerCase());
+        const grad = gradientsData.find(g => g.name.toLowerCase() === lowerTheme);
         const colors = grad?.colors?.length ? grad.colors : state.themeColors;
         if (colors && colors.length > 0 && applyVariables) {
             root.style.setProperty('--accent-1', colors[0]);
@@ -646,7 +669,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function syncPresetDropdowns() {
-        if (!gradientsData.length) return;
+        if (!advancedSelectsPopulated || !gradientsData.length) return;
         const findNameOrIndex = (nameKey, legacyIdxKey) => {
             const nameVal = state[nameKey];
             if (nameVal && gradientsData.some(g => g.name === nameVal)) return nameVal;
@@ -658,6 +681,27 @@ document.addEventListener('DOMContentLoaded', () => {
         };
         if (presetThumb) presetThumb.value = findNameOrIndex('advancedThumbGradientName', 'advancedThumbGradientIndex');
         if (presetTrack) presetTrack.value = findNameOrIndex('advancedTrackGradientName', 'advancedTrackGradientIndex');
+    }
+
+    function populateAdvancedSelects() {
+        if (advancedSelectsPopulated || !gradientsData.length || !presetThumb || !presetTrack) return;
+        advancedSelectsPopulated = true;
+        const frag1 = document.createDocumentFragment();
+        const frag2 = document.createDocumentFragment();
+        gradientsData.forEach((grad) => {
+            const opt1 = document.createElement('option');
+            opt1.value = grad.name;
+            opt1.textContent = grad.name;
+            frag1.appendChild(opt1);
+
+            const opt2 = document.createElement('option');
+            opt2.value = grad.name;
+            opt2.textContent = grad.name;
+            frag2.appendChild(opt2);
+        });
+        presetThumb.appendChild(frag1);
+        presetTrack.appendChild(frag2);
+        syncPresetDropdowns();
     }
 
     function syncUIFromState() {
@@ -723,8 +767,6 @@ document.addEventListener('DOMContentLoaded', () => {
         'advancedTrackGradientIndex'
     ];
 
-    renderStyleCards();
-    renderEffectCards();
     detectCurrentTabHost();
     if (chrome.tabs?.onActivated) {
         chrome.tabs.onActivated.addListener(() => detectCurrentTabHost());
@@ -757,20 +799,11 @@ document.addEventListener('DOMContentLoaded', () => {
         .then(res => res.json())
         .then(data => {
             gradientsData = data;
-            data.forEach((grad) => {
-                const opt1 = document.createElement('option');
-                opt1.value = grad.name;
-                opt1.textContent = grad.name;
-                presetThumb.appendChild(opt1);
-
-                const opt2 = document.createElement('option');
-                opt2.value = grad.name;
-                opt2.textContent = grad.name;
-                presetTrack.appendChild(opt2);
-            });
-
-            renderGradients(gradientSearch?.value || '');
-            syncPresetDropdowns();
+            buildGradientGrid();
+            filterGradients(gradientSearch?.value || '');
+            if (document.getElementById('tab-advanced')?.classList.contains('active')) {
+                populateAdvancedSelects();
+            }
             activateTheme(state.theme || DEFAULT_SETTINGS.theme, !toggleSync.checked);
             updateDimensionPreview();
 
@@ -784,7 +817,9 @@ document.addEventListener('DOMContentLoaded', () => {
     // ── Event Bindings ──────────────────────────────────────────
     if (gradientSearch) {
         gradientSearch.addEventListener('input', (e) => {
-            renderGradients(e.target.value);
+            const val = e.target.value;
+            clearTimeout(searchTimer);
+            searchTimer = setTimeout(() => filterGradients(val), 60);
         });
     }
 
@@ -793,7 +828,13 @@ document.addEventListener('DOMContentLoaded', () => {
             tabBtns.forEach(b => b.classList.remove('active'));
             tabContents.forEach(c => c.classList.remove('active'));
             btn.classList.add('active');
-            const target = document.getElementById(`tab-${btn.dataset.tab}`);
+            const tabId = btn.dataset.tab;
+            if (tabId === 'styles') {
+                ensureStylesTabRendered();
+            } else if (tabId === 'advanced') {
+                populateAdvancedSelects();
+            }
+            const target = document.getElementById(`tab-${tabId}`);
             if (target) target.classList.add('active');
         });
     });

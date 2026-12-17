@@ -472,7 +472,8 @@
     }
 
     // Shared CSS for all 10 style variants (uses ::after so ::before stays free for SVG effects)
-    const STYLE_VARIANT_CSS = `
+    const STYLE_VARIANT_CSS_MAP = {
+        minimal: `
         /* 1. Minimalista */
         .sp-track.sp-variant-minimal {
             background: transparent !important;
@@ -484,8 +485,8 @@
         }
         .sp-track.sp-variant-minimal:hover .sp-thumb {
             border-width: 1px;
-        }
-
+        }`,
+        macos: `
         /* 2. macOS Floating */
         .sp-track.sp-variant-macos {
             background: transparent !important;
@@ -498,8 +499,8 @@
         }
         .sp-track.sp-variant-macos:hover .sp-thumb {
             border-width: 1.5px;
-        }
-
+        }`,
+        win11: `
         /* 3. Fluent Win 11 */
         .sp-track.sp-variant-win11 {
             background: rgba(128, 128, 128, 0.06) !important;
@@ -512,13 +513,9 @@
         }
         .sp-track.sp-variant-win11:hover .sp-thumb {
             border-width: 1px;
-        }
-
-        /* 4. Liquid Glass */
-        .sp-track.sp-variant-glass {
-            background: rgba(255, 255, 255, 0.04) !important;
-            box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
-        }
+        }`,
+        glassThumb: `
+        /* 4a. Glass Thumb Finish */
         .sp-thumb.sp-glass,
         .sp-track.sp-variant-glass .sp-thumb {
             border: 1px solid rgba(255, 255, 255, 0.52);
@@ -528,6 +525,12 @@
                 0 4px 14px rgba(0, 0, 0, 0.3);
             backdrop-filter: blur(8px) saturate(160%);
             -webkit-backdrop-filter: blur(8px) saturate(160%);
+        }`,
+        glass: `
+        /* 4b. Liquid Glass Track & Sheen */
+        .sp-track.sp-variant-glass {
+            background: rgba(255, 255, 255, 0.04) !important;
+            box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
         }
         .sp-track.sp-variant-glass .sp-thumb::after {
             content: '';
@@ -537,8 +540,8 @@
             background: linear-gradient(135deg, rgba(255,255,255,0.42) 0%, rgba(255,255,255,0.06) 45%, rgba(255,255,255,0) 70%);
             pointer-events: none;
             z-index: 0;
-        }
-
+        }`,
+        neon: `
         /* 5. Neon Cyber */
         .sp-track.sp-variant-neon {
             background: rgba(6, 6, 14, 0.85) !important;
@@ -550,8 +553,8 @@
                 0 0 10px var(--sc-c1, #a855f7),
                 0 0 20px var(--sc-c2, #3b82f6),
                 inset 0 0 8px rgba(255, 255, 255, 0.45);
-        }
-
+        }`,
+        prism: `
         /* 6. Prisma Holo */
         .sp-track.sp-variant-prism {
             background: rgba(12, 12, 22, 0.55) !important;
@@ -576,8 +579,8 @@
             0% { background-position: 0% 0%; }
             50% { background-position: 100% 100%; }
             100% { background-position: 0% 0%; }
-        }
-
+        }`,
+        hud: `
         /* 7. HUD Técnico */
         .sp-track.sp-variant-hud {
             background-color: rgba(8, 12, 20, 0.8) !important;
@@ -617,8 +620,8 @@
         .sp-track.sp-variant-hud.sp-axis-x .sp-thumb::after {
             width: 2px;
             height: 65%;
-        }
-
+        }`,
+        retro: `
         /* 8. Retro 95 */
         .sp-track.sp-variant-retro {
             background-color: #1f1f2b !important;
@@ -654,8 +657,8 @@
                 rgba(0, 0, 0, 0.4) 1px 2px,
                 transparent 2px 3px
             );
-        }
-
+        }`,
+        pill: `
         /* 9. Cápsula 3D */
         .sp-track.sp-variant-pill {
             background: rgba(0, 0, 0, 0.35) !important;
@@ -668,8 +671,8 @@
                 inset 0 2px 3px rgba(255, 255, 255, 0.52),
                 inset 0 -3px 5px rgba(0, 0, 0, 0.35),
                 0 2px 6px rgba(0, 0, 0, 0.4);
-        }
-
+        }`,
+        dulce: `
         /* 10. DULCE */
         .sp-track.sp-variant-dulce {
             background: rgba(14, 12, 22, 0.6) !important;
@@ -680,14 +683,29 @@
             box-shadow:
                 inset 0 1px 3px rgba(255, 255, 255, 0.45),
                 0 0 12px var(--sc-c1, rgba(168,85,247,0.4));
+        }`
+    };
+
+    const STYLE_VARIANT_CSS = Object.values(STYLE_VARIANT_CSS_MAP).join('\n');
+
+    function buildVariantCss(variantId, glassEffect = false) {
+        const chunks = [];
+        const hasVariant = variantId && variantId !== 'default' && STYLE_VARIANT_CSS_MAP[variantId];
+        if (hasVariant) {
+            chunks.push(STYLE_VARIANT_CSS_MAP[variantId]);
         }
-    `;
+        if (glassEffect || variantId === 'glass') {
+            chunks.push(STYLE_VARIANT_CSS_MAP.glassThumb);
+        }
+        return chunks.join('\n');
+    }
 
     global.ScrollbarChromaPresets = {
         STYLE_VARIANTS,
         PREDEFINED_STYLES,
         ANIMATED_EFFECTS,
         STYLE_VARIANT_CSS,
+        buildVariantCss,
         resolveEffectId,
         getEffectDef,
         buildEffectCss
