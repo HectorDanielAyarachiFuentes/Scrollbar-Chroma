@@ -455,6 +455,17 @@ input[type="color"]::-webkit-color-swatch {
     color: var(--accent-1);
 }
 
+.override-notice {
+    font-size: 10.5px;
+    line-height: 1.4;
+    color: #fbbf24;
+    background: rgba(251, 191, 36, 0.1);
+    border: 1px solid rgba(251, 191, 36, 0.25);
+    border-radius: 8px;
+    padding: 6px 9px;
+    margin-bottom: 10px;
+}
+
 /* ── Gradient Grid ───────────────────────── */
 .gradient-grid {
     display: grid;

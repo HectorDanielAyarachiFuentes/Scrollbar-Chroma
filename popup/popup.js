@@ -78,6 +78,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const gradientGrid = document.getElementById('gradient-grid');
     const activeThemeDisplay = document.getElementById('active-theme-display');
     const gradientSearch = document.getElementById('gradient-search');
+    const advancedOverrideNotice = document.getElementById('advanced-override-notice');
 
     const stylesGrid = document.getElementById('styles-grid');
     const effectsGrid = document.getElementById('effects-grid');
@@ -180,7 +181,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function saveImmediate(patch, callback) {
         Object.assign(state, patch);
-        chrome.storage.local.set(patch, callback);
+        for (const k of Object.keys(patch)) delete pendingWrites[k];
+        if (Object.keys(pendingWrites).length === 0) clearTimeout(writeTimer);
+        if (typeof callback === 'function') {
+            chrome.storage.local.set(patch, callback);
+        } else {
+            chrome.storage.local.set(patch);
+        }
     }
 
     function removeStorageKeys(keys) {
@@ -218,8 +225,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 : `linear-gradient(180deg, ${colors.join(', ')})`;
         }
 
-        previewThumb.style.background = thumbGrad;
-        previewThumb.classList.toggle('glass', Boolean(state.glassEffect));
+        if (thumbGrad.startsWith('linear-gradient')) {
+            previewThumb.style.backgroundColor = '';
+            previewThumb.style.backgroundImage = thumbGrad;
+        } else {
+            previewThumb.style.backgroundImage = 'none';
+            previewThumb.style.backgroundColor = thumbGrad;
+        }
         if (previewTrack) {
             previewTrack.className = 'dim-preview-track sp-track';
             if (state.styleVariant && state.styleVariant !== 'default') {
@@ -228,7 +240,7 @@ document.addEventListener('DOMContentLoaded', () => {
             previewTrack.style.background = trackBg;
         }
         previewThumb.className = 'dim-preview-thumb sp-thumb';
-        if (state.glassEffect) previewThumb.classList.add('sp-glass');
+        if (state.glassEffect) previewThumb.classList.add('glass', 'sp-glass');
 
         if (previewText) {
             const text = state.showText ? (state.scrollbarText || '').toUpperCase() : '';
@@ -401,22 +413,39 @@ document.addEventListener('DOMContentLoaded', () => {
             item.appendChild(nameSpan);
 
             item.addEventListener('click', () => {
+                const wasAdvanced = Boolean(state.advancedColorsEnabled);
+                const wasSync = Boolean(state.syncBrowserTheme);
+
                 gradientGrid.querySelectorAll('.gradient-item').forEach(el => el.classList.remove('active'));
                 item.classList.add('active');
                 if (activeThemeDisplay) activeThemeDisplay.textContent = grad.name;
 
                 saveImmediate({
                     theme: grad.name,
-                    themeColors: grad.colors
+                    themeColors: [...grad.colors],
+                    advancedColorsEnabled: false,
+                    syncBrowserTheme: false
                 });
 
-                if (colors.length > 0 && !state.syncBrowserTheme) {
+                if (wasAdvanced) {
+                    if (toggleAdvancedColors) toggleAdvancedColors.checked = false;
+                    updateAdvancedUI(false);
+                }
+                if (wasSync) {
+                    if (toggleSync) toggleSync.checked = false;
+                    updateSyncUI(false, state.browserThemeColors);
+                }
+
+                if (colors.length > 0) {
                     root.style.setProperty('--accent-1', colors[0]);
                     root.style.setProperty('--accent-2', colors[colors.length - 1]);
                     root.style.setProperty('--sc-c1', colors[0]);
                     root.style.setProperty('--sc-c2', colors[colors.length - 1]);
                 }
                 updateDimensionPreview();
+                showToast(wasAdvanced
+                    ? `Tema "${grad.name}" aplicado (modo manual desactivado)`
+                    : `Tema "${grad.name}" aplicado`);
             });
 
             gradientGrid.appendChild(item);
@@ -514,7 +543,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
             if (tab.id !== undefined) {
                 chrome.tabs.sendMessage(tab.id, { type: 'GET_HOST' }, (response) => {
-                    if (chrome.runtime.lastError) return;
+                    if (chrome.runtime.lastError) {
+                        currentTabHost = null;
+                        if (siteBar) siteBar.style.display = 'none';
+                        return;
+                    }
                     if (response && response.host) {
                         currentTabHost = String(response.host).toLowerCase();
                         updateSiteBarUI();
@@ -582,6 +615,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function updateAdvancedUI(isAdvanced) {
         if (advancedColorsCard) advancedColorsCard.classList.toggle('card-disabled', !isAdvanced);
         if (advancedPresetsCard) advancedPresetsCard.classList.toggle('card-disabled', !isAdvanced);
+        if (advancedOverrideNotice) advancedOverrideNotice.style.display = isAdvanced ? 'block' : 'none';
     }
 
     function updateInternalOptionsUI(enableInternals) {
@@ -692,6 +726,16 @@ document.addEventListener('DOMContentLoaded', () => {
     renderStyleCards();
     renderEffectCards();
     detectCurrentTabHost();
+    if (chrome.tabs?.onActivated) {
+        chrome.tabs.onActivated.addListener(() => detectCurrentTabHost());
+    }
+    if (chrome.tabs?.onUpdated) {
+        chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
+            if (tab?.active && changeInfo.status === 'complete') {
+                detectCurrentTabHost();
+            }
+        });
+    }
 
     chrome.storage.local.get(ALL_STORAGE_KEYS, (result) => {
         state = {
@@ -791,7 +835,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
     toggleSync.addEventListener('change', (e) => {
         const isSync = e.target.checked;
-        saveImmediate({ syncBrowserTheme: isSync });
+        const patch = { syncBrowserTheme: isSync };
+        if (isSync && state.advancedColorsEnabled) {
+            patch.advancedColorsEnabled = false;
+            if (toggleAdvancedColors) toggleAdvancedColors.checked = false;
+            updateAdvancedUI(false);
+        }
+        saveImmediate(patch);
         chrome.storage.local.get(['browserThemeColors'], (result) => {
             state.browserThemeColors = result.browserThemeColors || null;
             updateSyncUI(isSync, state.browserThemeColors);

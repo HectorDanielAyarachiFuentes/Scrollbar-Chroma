@@ -330,7 +330,13 @@
             this.track.style.background = trackBg;
             this.track.style.borderRadius = `${radius}px`;
 
-            this.thumb.style.background = thumbGrad;
+            if (thumbGrad.startsWith('linear-gradient')) {
+                this.thumb.style.backgroundColor = '';
+                this.thumb.style.backgroundImage = thumbGrad;
+            } else {
+                this.thumb.style.backgroundImage = 'none';
+                this.thumb.style.backgroundColor = thumbGrad;
+            }
             this.thumb.style.borderRadius = `${radius}px`;
 
             if (this.axis === 'y') {
@@ -945,7 +951,9 @@
         debouncedScan(currentSettings);
         requestSmoothUpdate(currentSettings);
     });
-    observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+    if (document.documentElement) {
+        observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+    }
 
     document.addEventListener('visibilitychange', () => {
         if (shadowHost) {
